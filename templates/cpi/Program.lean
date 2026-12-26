@@ -31,17 +31,15 @@ theorem splitOne_ok {coin : ObjectId} {amt : UInt64} {c : ObjectId} {s s1 : PTBS
     (h : splitOne coin amt s = .ok c s1) :
     ∃ outs, splitCoin coin [amt] s = .ok outs s1 ∧ c ∈ outs := by
   unfold splitOne at h
-  obtain ⟨outs, s1, h1, h2⟩ := PTBM.bind_ok h
-  refine ⟨outs, h1, ?_⟩
+  obtain ⟨outs, s2, h1, h2⟩ := PTBM.bind_ok h
   cases outs with
   | nil => simp [PTBM.fail_apply] at h2
   | cons c' t =>
     cases t with
     | nil =>
       simp only [PTBM.pure_apply] at h2
-      injection h2 with h2
-      subst h2
-      exact List.mem_cons_self ..
+      cases h2
+      exact ⟨c :: [], h1, List.mem_cons_self ..⟩
     | cons _ _ => simp [PTBM.fail_apply] at h2
 
 /-- A successful payment conserves the supply of every coin: the block mints and burns nothing. -/
