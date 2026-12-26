@@ -38,7 +38,7 @@ ensure_tool() {
 
 build() {
   [ -f lakefile.toml ] || die "no lakefile.toml here: run lsk new <name> first"
-  lake build 2>&1 | grep -v '^✔' || true
+  lout=$(lake build 2>&1) || { printf '%s\n' "$lout" | grep -v '^✔'; die "lake build failed"; }
   out=$(sui_build) || { echo "$out" >&2; die "sui move build failed"; }
   mv=$(module_mv) || die "no .mv module under Move/build: $out"
   [ -n "$mv" ] || die "no .mv module under Move/build: $out"
@@ -70,7 +70,7 @@ case ${1:-} in
     fi
     ;;
   prove)
-    lake build 2>&1 | grep -v '^✔' || true
+    lout=$(lake build 2>&1) || { printf '%s\n' "$lout" | grep -v '^✔'; die "lake build failed"; }
     out=$(lake env lean Proof/Axioms.lean 2>&1) || { echo "$out"; die "Proof/Axioms.lean no compila"; }
     echo "$out"
     case "$out" in *sorryAx*|*ofReduceBool*|*"trust"*) die "axiomas fuera de los tres estándar (ver arriba)" ;; esac

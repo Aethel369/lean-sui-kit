@@ -27,9 +27,9 @@ def payPTB (coin : ObjectId) (amt : UInt64) (recipient : Address) : PTBM Unit :=
   let c ← splitOne coin amt
   transferObject c recipient
 
-theorem splitOne_ok {coin : ObjectId} {amt : UInt64} {c : ObjectId} {s s' : PTBState}
-    (h : splitOne coin amt s = .ok c s') :
-    ∃ outs, splitCoin coin [amt] s = .ok outs s' ∧ c ∈ outs := by
+theorem splitOne_ok {coin : ObjectId} {amt : UInt64} {c : ObjectId} {s s1 : PTBState}
+    (h : splitOne coin amt s = .ok c s1) :
+    ∃ outs, splitCoin coin [amt] s = .ok outs s1 ∧ c ∈ outs := by
   unfold splitOne at h
   obtain ⟨outs, s1, h1, h2⟩ := PTBM.bind_ok h
   refine ⟨outs, h1, ?_⟩
@@ -52,7 +52,7 @@ theorem pay_supply {coin : ObjectId} {amt : UInt64} {recipient : Address} {s s' 
   obtain ⟨c, s1, h1, h2⟩ := PTBM.bind_ok h
   obtain ⟨outs, hsplit, _⟩ := splitOne_ok h1
   obtain ⟨_, _, _, _, _, _, _, _, _, hwf1, hsup1⟩ := splitCoin_ok hwf hsplit
-  obtain ⟨_, _, _, hsup2, _⟩ := transferObject_ok hwf1 h2
+  obtain ⟨_, _, _, _, hsup2⟩ := transferObject_ok hwf1 h2
   rw [hsup2 ty, hsup1 ty]
 
 end Program
