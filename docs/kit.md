@@ -22,7 +22,7 @@ lsk verify               print the leansui `verify-object` command
 | `Kit/Coins.lean` | `splitCoin`, `mergeCoins`, `transferObject`; exact effects and `supply ty s' = supply ty s` for each. |
 | `Kit/Call.lean` | `moveCallFieldAdd`: a `MoveCall` of one object `&mut T` and one `u64` on a struct of `u64` fields. |
 | `Kit/Export.lean` | `cmdsJson`, `ptbScript`: the block's commands as JSON and as `sui client ptb` arguments. |
-| `Spec/MoveVM.lean` | `Ins` (the bytecode subset), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`, `add_program` and the proofs `add_exec`, `moveCallFieldAdd_cons`, `add_refines_iff`, `add_refines`. |
+| `Spec/MoveVM.lean` | `Ins` (the bytecode subset), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`, `addProgram` and the proofs `add_exec`, `moveCallFieldAdd_cons`, `add_refines_iff`, `add_refines`. |
 | `Spec/Decode.lean` | `resolveProgram`: a compiled `.mv` read with leansui's own decoder (`Move.Format.deserialize`) as `Spec.Ins`, with field handles resolved to `u64`-field indices. `checkAdd`. |
 | `Spec/Auto.lean` | `refine_auto`: applies a refinement theorem of `Spec` or a `Kit` step theorem. |
 | `bin/lsk`, `bin/LskMain.lean` | The CLI and the Lean side of it (`lskTool`). |
@@ -60,7 +60,7 @@ lsk verify               print the leansui `verify-object` command
 - **Gas.** Not modelled as a value; a block's success says nothing about its cost. `ModuleSpec.pre` is where a
   budget hypothesis would go.
 - **Versions and digests after the block.** `Obj.version` is what a block declares of an input; a block's outputs
-  get their new version and digest from the network when it commits, so `Doc` of an output keeps the input's
+  get their new version and digest from the network when it commits, so the `Obj` of an output keeps the input's
   version.
 - **The `UID`.** `Spec` carries the `u64` fields of a struct; `id : UID` is not one of them and is not modelled.
   The field index a borrowed field resolves to is the count of `u64` fields before it.
