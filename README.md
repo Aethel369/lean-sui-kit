@@ -12,6 +12,10 @@ Build a Sui Move package and prove, in Lean 4, what a programmable transaction b
 
 What is proved, what the compiler check closes and what is assumed: [`docs/kit.md`](docs/kit.md).
 
+## License
+
+MIT (see `LICENSE`).
+
 Requirements: Lean 4.36.0 (`lean-toolchain`), the Sui CLI (`sui move build`, 1.86.1 was used), a C compiler for Lean's
 runtime. The dependency `lean-sui-client` (leansui) is pinned by commit in `lakefile.toml`; the first `lsk build` in a
 new project fetches it and builds it.
