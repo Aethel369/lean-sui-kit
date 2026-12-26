@@ -1,0 +1,145 @@
+import Kit
+import Spec
+
+/-!
+# `lsk-tool`: the parts of `lsk` that need the library
+
+* `check <file.mv>`: decodes the module the Sui compiler built (with leansui's decoder) and checks that `counter::add`
+  is exactly `Spec.addProgram`, the program `Spec.add_refines` is proved about;
+* `decode <file.mv>`: prints every function of the module as `Spec` instructions;
+* `test`: runs the model on scenarios and checks what the theorems say (conservation, overflow, failed blocks);
+* `ptb <file.mv>`: prints a `sui client ptb` script for a demo block.
+-/
+
+open Kit Spec
+
+abbrev CM := Move.Format.CompiledModule
+
+def die (msg : String) : IO α := throw (IO.userError msg)
+
+def readFile (path : String) : IO ByteArray := IO.FS.readBinFile path
+
+def decodeFile (path : String) : IO CM := do
+  let bytes ← readFile path
+  match Spec.decodeBytes bytes with
+  | .ok m => pure m
+  | .error e => die s!"lsk: {path}: {e}"
+
+def cmdCheck (path : String) : IO UInt32 := do
+  let m ← decodeFile path
+  match Spec.checkAdd m with
+  | .ok () =>
+    IO.println s!"OK  {path}: module `{Spec.moduleName m}`, function `add` is exactly Spec.addProgram"
+    IO.println s!"    {repr Spec.addProgram}"
+    pure 0
+  | .error e =>
+    IO.println s!"FAIL {path}: {e}"
+    pure 1
+
+def cmdDecode (path : String) : IO UInt32 := do
+  let m ← decodeFile path
+  IO.println s!"module {Spec.moduleName m} ({m.functionDefs.size} functions)"
+  for (name, code) in Spec.functionsOf m do
+    match code with
+    | none => IO.println s!"  {name}: (native or no body)"
+    | some _ =>
+      match Spec.resolveProgram m name with
+      | .ok p => IO.println s!"  {name}: {repr p}"
+      | .error e => IO.println s!"  {name}: {e}"
+  pure 0
+
+/-! ## The model on concrete blocks -/
+
+def suiTy : String := "0x2::sui::SUI"
+
+def coinObj (id owner : Nat) (bal : UInt64) (arg : Arg) : ObjectId × Obj :=
+  (id, { version := 1, digest := 100 + id, owner := .address owner, mutable := true, hasStore := true,
+         data := .coin suiTy bal, arg := arg })
+
+def counterObj (id : ObjectId) (fs : List UInt64) (arg : Arg) : ObjectId × Obj :=
+  (id, { version := 3, digest := 77, owner := .shared 3, mutable := true, hasStore := true,
+         data := .struct Spec.counterTy fs, arg := arg })
+
+def demo : PTBState :=
+  { sender := 0xA, objs := [coinObj 0 0xA 1000 (.input 0), counterObj 1 [5] (.input 1)], nextId := 2 }
+
+def demoBlock : PTBM Unit := do
+  let outs ← splitCoin 0 [100, 200]
+  match outs with
+  | [a, b] =>
+    transferObject a 0xB
+    transferObject b 0xB
+  | _ => PTBM.fail .unexpectedSplitResult
+
+def check (name : String) (b : Bool) : IO (Nat × Nat) := do
+  IO.println s!"{(if b then "PASS" else "FAIL")}  {name}"
+  pure (1, if b then 1 else 0)
+
+def cmdTest : IO UInt32 := do
+  let mut total := 0
+  let mut ok := 0
+  -- 1. a block that splits a coin and sends both parts: the money is conserved and the block ends
+  match PTBM.run demoBlock demo with
+  | .ok () s =>
+    let (t, o) ← check "splitCoins+transferObjects: block ends cleanly" True
+    total := total + t; ok := ok + o
+    let (t, o) ← check "supply of SUI unchanged" (supply suiTy s = supply suiTy demo)
+    total := total + t; ok := ok + o
+    let (t, o) ← check "coin 0 holds 700 left" (balanceOf 0 s = some 700)
+    total := total + t; ok := ok + o
+    let (t, o) ← check "the two new coins hold 100 and 200"
+      (balanceOf 2 s = some 100 ∧ balanceOf 3 s = some 200)
+    total := total + t; ok := ok + o
+    let (t, o) ← check "both new coins went to 0xB" ((s.lookup 2).map (·.owner) == some (Owner.address 0xB))
+    total := total + t; ok := ok + o
+    IO.println s!"    cmds: {cmdsJson s.cmds}"
+  | .err e =>
+    let (t, o) ← check s!"splitCoins+transferObjects: expected success, got {repr e}" False
+    total := total + t; ok := ok + o
+  -- 2. splitting more than the balance fails, and a failed block changes nothing (run gives no state)
+  let bad : PTBM Unit := do let _ ← splitCoin 0 [1001]; pure ()
+  let (t, o) ← check "splitCoin 1001 of a 1000 balance fails with insufficientCoinBalance"
+    (match PTBM.run bad demo with | .err .insufficientCoinBalance => true | _ => false)
+  total := total + t; ok := ok + o
+  -- 3. an unused new coin: the block fails at the end
+  let leaky : PTBM Unit := do let _ ← splitCoin 0 [100]; pure ()
+  let (t, o) ← check "a block that leaves a new coin in flight ends with unusedValueWithoutDrop"
+    (match PTBM.run leaky demo with | .err .unusedValueWithoutDrop => true | _ => false)
+  total := total + t; ok := ok + o
+  -- 4. counter::add from the model: value 5 + 7 = 12, and overflow is refused
+  let (t, o) ← check "counter::add: 5 + 7 = 12"
+    (match PTBM.run (moveCallFieldAdd "add" Spec.counterTy 0 1 7) demo with
+     | .ok () s => match s.lookup 1 with | some o => o.data == .struct Spec.counterTy [12] | none => false
+     | .err _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) ← check "counter::add: 5 + 2^64-1 is arithmeticOverflow"
+    (match PTBM.run (moveCallFieldAdd "add" Spec.counterTy 0 1 18446744073709551615) demo with
+     | .err .arithmeticOverflow => true | _ => false)
+  total := total + t; ok := ok + o
+  -- 5. the bytecode program agrees: overflow gives the same error in the machine
+  let (t, o) ← check "counter::add bytecode: 5 + 7 returns, sum in field 0"
+    (match exec Spec.addProgram 9 (callMachine [5] 7) with
+     | .ok m => m.obj == [12] | .err _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) ← check "counter::add bytecode: overflow aborts with the same arithmetic error"
+    (match exec Spec.addProgram 9 (callMachine [5] 18446744073709551615) with
+     | .err .arithmeticOverflow => true | _ => false)
+  total := total + t; ok := ok + o
+  IO.println s!"{ok}/{total} checks passed"
+  pure (if ok == total then 0 else 1)
+
+def cmdPtb : IO UInt32 := do
+  match PTBM.run demoBlock demo with
+  | .ok () s => IO.println (ptbScript s)
+  | .err e => IO.println s!"demo block failed: {repr e}"
+  pure 0
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | ["check", path] => cmdCheck path
+  | ["decode", path] => cmdDecode path
+  | ["test"] => cmdTest
+  | ["ptb"] => cmdPtb
+  | _ =>
+    IO.println "usage: lsk-tool {check <file.mv> | decode <file.mv> | test | ptb}"
+    pure 2

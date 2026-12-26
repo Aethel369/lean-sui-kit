@@ -1,0 +1,86 @@
+#!/bin/sh
+# lsk: a Sui Move package with a Lean wrapper and a proof about its bytecode.
+#
+#   lsk new <name> [--cpi]   a new project from templates/program (--cpi: the coin-payment template)
+#   lsk build                lake build; `sui move build`; check the module is the program the proof is about
+#   lsk test                 build, then run the model's own checks and `sui move test` if the package has tests
+#   lsk prove                check the axioms of every theorem listed in Proof/Axioms.lean
+#   lsk deploy               print the commands that publish the package
+#   lsk verify               print the command that verifies a published object with leansui
+set -eu
+here=$(readlink -f "$(dirname "$0")")
+kit=$(dirname "$here")
+tool="$kit/.lake/build/bin/lskTool"
+die() { echo "lsk: $*" >&2; exit 1; }
+name() { sed -n 's/^name = "\(.*\)"$/\1/p' lakefile.toml | head -1; }
+
+# Sui's CLI wants a config directory; give it one with no keys in it, so building never creates a wallet.
+sui_config() {
+  cfg="$kit/.sui-config"
+  if [ ! -f "$cfg/client.yaml" ]; then
+    mkdir -p "$cfg"
+    printf '[]' > "$cfg/sui.keystore"
+    printf 'keystore:\n  File: %s/sui.keystore\nenvs:\n  - alias: testnet\n    rpc: "https://fullnode.testnet.sui.io:443"\n    ws: ~\n    basic_auth: ~\n    chain_id: 4c78adac\nactive_env: testnet\nactive_address: ~\n' "$cfg" > "$cfg/client.yaml"
+  fi
+  echo "$cfg"
+}
+
+sui_build() {
+  cfg=$(sui_config)
+  SUI_CONFIG_DIR="$cfg" sui move build --path Move 2>&1
+}
+
+module_mv() { ls Move/build/*/bytecode_modules/*.mv 2>/dev/null | head -1; }
+
+ensure_tool() {
+  [ -x "$tool" ] || (cd "$kit" && lake build lskTool >&2)
+}
+
+build() {
+  [ -f lakefile.toml ] || die "no lakefile.toml here: run lsk new <name> first"
+  lake build 2>&1 | grep -v '^✔' || true
+  out=$(sui_build) || { echo "$out" >&2; die "sui move build failed"; }
+  mv=$(module_mv) || die "no .mv module under Move/build: $out"
+  [ -n "$mv" ] || die "no .mv module under Move/build: $out"
+  ensure_tool
+  "$tool" check "$mv"
+  echo "    $mv: $(wc -c < "$mv" | tr -d ' ') bytes"
+}
+
+case ${1:-} in
+  new)
+    n=${2:-}
+    case $n in [a-z]*) ;; *) die "uso: lsk new <name> [--cpi]" ;; esac
+    [ ! -e "$n" ] || die "$n ya existe"
+    cp -R "$kit/templates/program" "$n"
+    if [ "${3:-}" = "--cpi" ]; then
+      cp -R "$kit/templates/cpi/." "$n/"
+      printf 'import Program\n\n#print axioms Program.pay_supply\n' > "$n/Proof/Axioms.lean"
+    fi
+    sed -i "s/^name = \"hello\"$/name = \"$n\"/" "$n/lakefile.toml"
+    sed -i "s|@KIT@|$kit|" "$n/lakefile.toml"
+    echo "creado $n/. Siguiente: cd $n && lsk build && lsk test && lsk prove"
+    ;;
+  build) build ;;
+  test)
+    build
+    "$tool" test
+    if [ -d Move/tests ] && [ -n "$(ls Move/tests 2>/dev/null)" ]; then
+      SUI_CONFIG_DIR="$(sui_config)" sui move test --path Move 2>&1
+    fi
+    ;;
+  prove)
+    lake build 2>&1 | grep -v '^✔' || true
+    out=$(lake env lean Proof/Axioms.lean 2>&1) || { echo "$out"; die "Proof/Axioms.lean no compila"; }
+    echo "$out"
+    case "$out" in *sorryAx*|*ofReduceBool*|*"trust"*) die "axiomas fuera de los tres estándar (ver arriba)" ;; esac
+    echo "PROVEN"
+    ;;
+  deploy)
+    echo "sui client publish --gas-budget 100000000 Move"
+    ;;
+  verify)
+    echo "leansui verify-object <package-id>   (client RunVerifyObject de github.com/tidedata/leansui)"
+    ;;
+  *) die "uso: lsk {new <name> [--cpi]|build|test|prove|deploy|verify}" ;;
+esac

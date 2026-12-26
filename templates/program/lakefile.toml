@@ -1,0 +1,10 @@
+name = "hello"
+version = "0.1.0"
+defaultTargets = ["Program"]
+
+[[require]]
+name = "lean-sui-kit"
+path = "@KIT@"
+
+[[lean_lib]]
+name = "Program"

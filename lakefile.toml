@@ -1,0 +1,19 @@
+name = "lean-sui-kit"
+version = "0.1.0"
+defaultTargets = ["Kit", "Spec"]
+
+[[require]]
+name = "lean-sui-client"
+git = "https://github.com/tidedata/leansui"
+rev = "347ca936f21737be7fd8d9d8d8c0dfdcfdd8ae38"
+
+[[lean_lib]]
+name = "Kit"
+
+[[lean_lib]]
+name = "Spec"
+
+[[lean_exe]]
+name = "lskTool"
+srcDir = "bin"
+root = "LskMain"

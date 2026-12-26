@@ -1,0 +1,313 @@
+import Kit
+import Lean
+
+/-!
+# A Move bytecode subset and its refinement
+
+The instructions Sui emits for the functions a `Kit` block calls on a struct of `u64` fields, executed by a small
+machine with the exact semantics of each instruction:
+
+* `copyLoc i` / `moveLoc i` push the local's value, the second emptying the local; a reference can be copied by both;
+* `immBorrowField k` / `mutBorrowField k` turn the reference to the object on the stack into a reference to its
+  `k`-th `u64` field (the `UID` and any other non-`u64` field are not values this machine carries);
+* `readRef` / `writeRef` read and write through that reference;
+* `add` is `u64` addition, which aborts on overflow;
+* `stLoc i`, `ldU64 v`, `pop`, `ret`.
+
+`exec` is total: it takes a fuel. `counter::add` is proved for every state and every argument
+(`add_exec`), so the fuel bound is never the reason it stops.
+-/
+
+namespace Spec
+open Kit
+
+inductive Ins where
+  | copyLoc (i : Nat)
+  | moveLoc (i : Nat)
+  | stLoc (i : Nat)
+  | immBorrowField (k : Nat)
+  | mutBorrowField (k : Nat)
+  | readRef
+  | writeRef
+  | add
+  | ldU64 (v : UInt64)
+  | pop
+  | ret
+  deriving Repr, DecidableEq, Inhabited
+
+/-- What a local or the operand stack holds. `obj` is the reference to the object the call mutates, as it arrives in
+the first parameter of `&mut T`. -/
+inductive Operand where
+  | u64 (x : UInt64)
+  | obj
+  | field (k : Nat)
+  | uninit
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The fields of the object the call mutates: its `u64` fields, in declaration order. -/
+structure M where
+  pc : Nat
+  locals : List Operand
+  stack : List Operand
+  obj : List UInt64
+  deriving Repr, DecidableEq, Inhabited
+
+inductive Step where
+  | yield (m : M)
+  | done (m : M)
+  | err (e : Err)
+
+inductive Out where
+  | ok (m : M)
+  | err (e : Err)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- An abort, with the bytecode `abort` code Move uses: 0x20002 for a stack underflow, 0x20003 for an empty local,
+0x20005 for a field reference out of range. -/
+def abortCode (e : Err) : Option UInt64 :=
+  match e with | .moveAbort c => some c | .arithmeticOverflow => none | _ => none
+
+def step (code : List Ins) (m : M) : Step :=
+  match code[m.pc]? with
+  | none => .err (.moveAbort 0xff)
+  | some ins =>
+    match ins with
+    | .ret => .done m
+    | .copyLoc i =>
+      match m.locals[i]? with
+      | none | some .uninit => .err (.moveAbort 0x20003)
+      | some v => .yield { m with stack := v :: m.stack, pc := m.pc + 1 }
+    | .moveLoc i =>
+      match m.locals[i]? with
+      | none | some .uninit => .err (.moveAbort 0x20003)
+      | some v => .yield { m with stack := v :: m.stack, locals := m.locals.set i .uninit, pc := m.pc + 1 }
+    | .stLoc i =>
+      match m.stack with
+      | [] => .err (.moveAbort 0x20002)
+      | v :: t => .yield { m with stack := t, locals := m.locals.set i v, pc := m.pc + 1 }
+    | .ldU64 v => .yield { m with stack := .u64 v :: m.stack, pc := m.pc + 1 }
+    | .pop =>
+      match m.stack with
+      | [] => .err (.moveAbort 0x20002)
+      | _ :: t => .yield { m with stack := t, pc := m.pc + 1 }
+    | .immBorrowField k | .mutBorrowField k =>
+      match m.stack with
+      | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20003)
+    | .readRef =>
+      match m.stack with
+      | .field k :: t =>
+        match m.obj[k]? with
+        | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .writeRef =>
+      match m.stack with
+      | .field k :: .u64 v :: t =>
+        match m.obj[k]? with
+        | some _ => .yield { m with stack := t, obj := m.obj.set k v, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .add =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t =>
+        if a + b < a then .err .arithmeticOverflow
+        else .yield { m with stack := .u64 (a + b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+
+def exec (code : List Ins) : Nat → M → Out
+  | 0, _ => .err (.moveAbort 0xf0001)
+  | fuel + 1, m =>
+    match step code m with
+    | .yield m' => exec code fuel m'
+    | .done m' => .ok m'
+    | .err e => .err e
+
+/-- Enter a one-object function `(obj : &mut T, amt : u64)`. -/
+def callMachine (fs : List UInt64) (amt : UInt64) : M :=
+  { pc := 0, locals := [.obj, .u64 amt], stack := [], obj := fs }
+
+/-! ## `counter::add`
+
+`hello::counter::Counter` is `{ id : UID, value : u64 }`; `value` is its only `u64` field, index 0 here. The
+disassembly of `counter::add` is
+
+```
+0 CopyLoc[0]  1 ImmBorrowField[0](Counter.value)  2 ReadRef  3 MoveLoc[1]  4 Add
+5 MoveLoc[0]  6 MutBorrowField[0](Counter.value)  7 WriteRef  8 Ret
+```
+-/
+
+def addProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 0, .readRef, .moveLoc 1, .add, .moveLoc 0, .mutBorrowField 0, .writeRef, .ret]
+
+theorem getD_cons_zero' {α : Type} (a : α) (l : List α) (d : α) : (a :: l).getD 0 d = a := rfl
+
+@[simp] theorem not_lt_add {a b : UInt64} (h : a.toNat + b.toNat < 2 ^ 64) : ¬ (a + b < a) := by
+  intro hlt
+  rw [UInt64.lt_iff_toNat_lt, Kit.add_toNat h] at hlt
+  omega
+
+theorem lt_add_of_overflow {a b : UInt64} (h : ¬ a.toNat + b.toNat < 2 ^ 64) : a + b < a := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_add]
+  by_cases ha0 : a.toNat = 0
+  · -- a = 0: the sum wraps to b, and 0 + b < b fails; cannot overflow with a = 0
+    omega
+  · omega
+
+/-- `counter::add` on an object with `u64` fields `a :: tl` and argument `amt`: it returns with the first field
+replaced by the sum, or aborts on overflow. -/
+theorem add_exec (a : UInt64) (tl : List UInt64) (amt : UInt64) :
+    exec addProgram 9 (callMachine (a :: tl) amt) =
+      if a.toNat + amt.toNat < 2 ^ 64 then
+        .ok { pc := 8, locals := [.uninit, .uninit], stack := [], obj := (a + amt) :: tl }
+      else .err .arithmeticOverflow := by
+  split
+  · rename_i h
+    simp only [exec, addProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      not_lt_add h, List.set_cons_zero, List.set_cons_succ, ite_false, Nat.reduceAdd]
+  · rename_i h
+    simp only [exec, addProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      lt_add_of_overflow h, List.set_cons_zero, List.set_cons_succ, ite_true]
+
+/-! ## Refinement of a `MoveCall` on an object
+
+A `MoveCall` of one object `&mut T` and one `u64`: what the block does (`Kit.moveCallFieldAdd`) against what the
+bytecode does (`exec`), on the same object. -/
+
+/-- A Move function on a struct of `u64` fields, called on one object with one `u64` argument, and the state
+property before and after the call. -/
+structure ModuleSpec where
+  ty : String
+  func : String
+  obj : ObjectId
+  arg : UInt64
+  pre : PTBState → Prop
+  post : PTBState → PTBState → Prop
+
+/-- `prog` (field `field` of the object's `u64` fields) refines `spec`: on a well-formed block, for every object of
+type `spec.ty` the block may mutate and every state meeting `spec.pre`, the bytecode returns normally exactly when
+the block's call succeeds, and then `spec.post` holds of the block's before and after states. -/
+def RefinesModule (prog : List Ins) (fuel field : Nat) (spec : ModuleSpec) : Prop :=
+  ∀ (s : PTBState) (o : Obj) (fs : List UInt64),
+    s.WF → s.lookup spec.obj = some o → o.data = .struct spec.ty fs → o.mutable = true → spec.pre s →
+      ((∃ m', exec prog fuel (callMachine fs spec.arg) = .ok m') ↔
+        ∃ s', moveCallFieldAdd spec.func spec.ty field spec.obj spec.arg s = .ok () s' ∧ spec.post s s')
+
+/-- The block's side of a one-field `add`: the whole effect, with the overflow check. -/
+theorem moveCallFieldAdd_cons {func ty : String} {id : ObjectId} {o : Obj} {a : UInt64} {tl : List UInt64}
+    {s : PTBState} (ho : s.lookup id = some o) (hmut : o.mutable = true)
+    (hdata : o.data = .struct ty (a :: tl)) (amt : UInt64) :
+    moveCallFieldAdd func ty 0 id amt s =
+      if a.toNat + amt.toNat < 2 ^ 64 then
+        .ok () { s with objs := put id { o with data := .struct ty ((a + amt) :: tl) } s.objs,
+                        cmds := s.cmds ++ [.moveCall ty func o.arg [amt]] }
+      else .err .arithmeticOverflow := by
+  have hlen : (0 < tl.length + 1) = True := by simp
+  unfold moveCallFieldAdd
+  simp only [PTBM.bind_apply, PTBM.getObj, ho, hdata, PTBM.require_apply, List.length_cons,
+    beq_self_eq_true, hlen, PTBM.get_apply, PTBM.set_apply, checkedAdd64_eq, ↓reduceIte,
+    getD_cons_zero', decide_true]
+  by_cases h : a.toNat + amt.toNat < 2 ^ 64 <;> simp [h, hmut]
+
+/-- The block's side of a call on a struct with no `u64` field: there is no field to add to, so it fails. -/
+theorem moveCallFieldAdd_nil {func ty : String} {id : ObjectId} {o : Obj} {s : PTBState}
+    (ho : s.lookup id = some o) (hmut : o.mutable = true) (hdata : o.data = .struct ty []) (amt : UInt64) :
+    moveCallFieldAdd func ty 0 id amt s = .err .typeMismatch := by
+  unfold moveCallFieldAdd
+  simp [PTBM.bind_apply, PTBM.getObj, ho, hdata, PTBM.require_apply, hmut]
+
+/-- The bytecode of `add` on a struct with no `u64` field: `readRef` finds no field 0. -/
+theorem add_exec_nil (amt : UInt64) :
+    exec addProgram 9 (callMachine [] amt) = .err (.moveAbort 0x20005) := by
+  simp [exec, addProgram, callMachine, step]
+
+def counterTy : String := "hello::counter::Counter"
+
+/-- What `counter::add(c : &mut Counter, amt : u64)` promises: `value` grows by `amt` (an abort on overflow, which
+is no state at all), and nothing else in the block changes. -/
+def counterSpec (id : ObjectId) (amt : UInt64) : ModuleSpec where
+  ty := counterTy
+  func := "add"
+  obj := id
+  arg := amt
+  pre := fun _ => True
+  post := fun s s' =>
+    ∀ (o : Obj) (fs : List UInt64),
+      s.lookup id = some o → o.data = .struct counterTy fs → o.mutable = true →
+      ∃ m, s'.lookup id = some { o with data := .struct counterTy (fs.set 0 m) } ∧
+        m.toNat = (fs.getD 0 0).toNat + amt.toNat ∧
+        (∀ j, j ≠ id → s'.lookup j = s.lookup j) ∧ s'.nextId = s.nextId ∧ s'.WF ∧
+        ∀ t, supply t s' = supply t s
+
+/-- The refinement of `counter::add`, against the block's `MoveCall` and its postcondition: the compiled bytecode
+(`addProgram`, proved equal to what the Sui compiler emits by `lsk test`) returns normally exactly when the call
+succeeds, including when the addition overflows. -/
+theorem add_refines_iff (id : ObjectId) (amt : UInt64) (s : PTBState) (o : Obj) (fs : List UInt64)
+    (hwf : s.WF) (hlook : s.lookup id = some o) (hdata : o.data = .struct counterTy fs) (hmut : o.mutable = true) :
+    (∃ m', exec addProgram 9 (callMachine fs amt) = .ok m') ↔
+      ∃ s', moveCallFieldAdd "add" counterTy 0 id amt s = .ok () s' ∧ (counterSpec id amt).post s s' := by
+  cases fs with
+  | nil =>
+    constructor
+    · rintro ⟨m', hm'⟩; rw [add_exec_nil] at hm'; cases hm'
+    · rintro ⟨s', hs', _⟩; rw [moveCallFieldAdd_nil hlook hmut hdata amt] at hs'; cases hs'
+  | cons a tl =>
+    have hcall := moveCallFieldAdd_cons (func := "add") (ty := counterTy) (id := id) (a := a) (tl := tl)
+      (o := o) hlook hmut hdata amt
+    rw [hcall]
+    constructor
+    · rintro ⟨m', hm'⟩
+      rw [add_exec] at hm'
+      by_cases h : a.toNat + amt.toNat < 2 ^ 64
+      · rw [ite_eq_left h] at hm'
+        let s1 : PTBState :=
+          { s with objs := put id { o with data := .struct counterTy ((a + amt) :: tl) } s.objs,
+                   cmds := s.cmds ++ [.moveCall counterTy "add" o.arg [amt]] }
+        have hok : (if a.toNat + amt.toNat < 2 ^ 64 then Res.ok () s1 else Res.err .arithmeticOverflow) = .ok () s1 := by
+          simp [h]
+        refine ⟨s1, hok, ?_⟩
+        show (counterSpec id amt).post s s1
+        simp only [counterSpec]
+        intro o' fs' h1 h2 h3
+        rw [hlook] at h1; injection h1 with h1; subst h1
+        rw [hdata] at h2; injection h2 with _ h2; subst h2
+        refine ⟨a + amt, ?_, ?_, ?_, ?_, ?_, ?_⟩
+        · simp only [s1, PTBState.lookup]
+          exact (find_put_same hlook).trans (by simp)
+        · rw [getD_cons_zero', Kit.add_toNat h]
+        · intro j hj; exact (find_put_other hj : find j (put id _ s.objs) = find j s.objs)
+        · rfl
+        · refine ⟨?_, ?_⟩
+          · intro p hp
+            have : p.1 ∈ (put id _ s.objs).map (·.1) := List.mem_map_of_mem hp
+            rw [map_fst_put] at this
+            obtain ⟨q, hq, he⟩ := List.mem_map.mp this
+            have h1 := hwf.fresh q hq
+            rw [he] at h1
+            exact h1
+          · rw [map_fst_put]; exact hwf.nodup
+        · intro t
+          have hp := worths_put (ty := t) (o := { o with data := .struct counterTy ((a + amt) :: tl) }) (x := o) hlook
+          have h1 : worth t o.data = 0 := by rw [hdata]; rfl
+          have h2 : worth t { o with data := .struct counterTy ((a + amt) :: tl) }.data = 0 := rfl
+          simp only [s1, supply]
+          omega
+      · rw [ite_eq_right h] at hm'; cases hm'
+    · rintro ⟨s', hs', hpost⟩
+      by_cases h : a.toNat + amt.toNat < 2 ^ 64
+      · rw [ite_eq_left h] at hs'
+        cases hs'
+        exact ⟨{ pc := 8, locals := [.uninit, .uninit], stack := [], obj := (a + amt) :: tl },
+          by rw [add_exec]; simp [h]⟩
+      · rw [ite_eq_right h] at hs'; cases hs'
+
+/-- `RefinesModule` for `counter::add`. -/
+theorem add_refines (id : ObjectId) (amt : UInt64) :
+    RefinesModule addProgram 9 0 (counterSpec id amt) := by
+  intro s o fs hwf hlook hdata hmut hpre
+  exact add_refines_iff id amt s o fs hwf hlook hdata hmut
+
+end Spec

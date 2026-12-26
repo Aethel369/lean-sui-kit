@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/tidedata/leansui",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "347ca936f21737be7fd8d9d8d8c0dfdcfdd8ae38",
+   "name": "«lean-sui-client»",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "347ca936f21737be7fd8d9d8d8c0dfdcfdd8ae38",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«lean-sui-kit»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
