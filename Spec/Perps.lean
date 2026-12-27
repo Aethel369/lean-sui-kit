@@ -84,4 +84,89 @@ theorem notional_val_eq (size price : UInt64) (h : size.toNat * price.toNat < 2 
     simp only [U128.ofNat_val]
   rw [hm, hd]
 
+/-- `perps::market::funding_owed_of(size : u64, acc : u128, entry : u128) : u64`, 40 instructions. -/
+def fundingOwedProgram : List Ins :=
+  [.copyLoc 1, .copyLoc 2, .le, .brFalse 7,
+   .ldTrue, .stLoc 3, .branch 11,
+   .copyLoc 0, .ldU64 0, .eq, .stLoc 3,
+   .moveLoc 3, .brFalse 16,
+   .ldU64 0, .stLoc 5, .branch 38,
+   .moveLoc 0, .castU128, .moveLoc 1, .moveLoc 2, .sub, .mul,
+   .ldConst128 (U128.ofNat 1000000), .div, .stLoc 6,
+   .copyLoc 6, .ldConst128 (U128.ofNat 18446744073709551615), .gt, .brFalse 33,
+   .ldConst128 (U128.ofNat 18446744073709551615), .castU64, .stLoc 4, .branch 36,
+   .moveLoc 6, .castU64, .stLoc 4,
+   .moveLoc 4, .stLoc 5,
+   .moveLoc 5, .ret]
+
+/-- The entry state of `funding_owed_of`: its three parameters and the four locals the compiler allocated. -/
+def owedInit (size : UInt64) (acc entry : U128) : M :=
+  { pc := 0, locals := [.u64 size, .u128 acc, .u128 entry, .uninit, .uninit, .uninit, .uninit],
+    stack := [], obj := [] }
+
+def fundingOwedCore (size : UInt64) (acc entry : U128) : U128 :=
+  U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofNat 1000000)
+
+def fundingOwedResult (size : UInt64) (acc entry : U128) : UInt64 :=
+  if acc ≤ entry ∨ size = 0 then 0
+  else if U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry then
+    (U128.ofNat 18446744073709551615).toU64
+  else (fundingOwedCore size acc entry).toU64
+
+set_option linter.unusedSimpArgs false in
+theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
+    (hov : U128.ofU64 size ≠ 0 → U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry))
+      (U128.ofU64 size) = U128.sub acc entry) :
+    match exec fundingOwedProgram 40 (owedInit size acc entry) with
+    | .ok m => m.stack = [.u64 (fundingOwedResult size acc entry)] ∧ m.pc = 39
+    | .err _ => False := by
+  unfold fundingOwedResult
+  have h10 : U128.ofNat 1000000 ≠ 0 := U128.ofNat_ne_zero (n := 1000000) (by decide)
+  by_cases h1 : acc ≤ entry
+  · rw [ite_eq_left (Or.inl h1)]
+    have hb : decide (acc ≤ entry) = true := decide_eq_true h1
+    simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, hb, decide_true, Bool.not_true, ite_false, ite_true,
+      Nat.reduceAdd]
+    exact ⟨rfl, rfl⟩
+  · have hb : decide (acc ≤ entry) = false := decide_eq_false_iff_not.mpr h1
+    by_cases h2 : size = 0
+    · subst h2
+      rw [ite_eq_left (Or.inr rfl)]
+      simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        List.set_cons_zero, List.set_cons_succ, hb, decide_false, Bool.not_false, ite_false, ite_true,
+        Nat.reduceAdd, decide_true]
+      exact ⟨rfl, rfl⟩
+    · rw [ite_eq_right (by simp [h1, h2])]
+      have hsz : (size == 0) = false := by
+        cases hh : (size == 0)
+        · rfl
+        · exact absurd (beq_iff_eq.mp hh) h2
+      have hnlt : ¬ (acc < entry) := by
+        intro hc
+        exact h1 (Nat.le_of_lt hc)
+      have hne : U128.ofU64 size ≠ 0 := fun hc => h2 ((U128.ofU64_eq_zero_iff size).mp hc)
+      have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size)
+          = U128.sub acc entry := hov hne
+      by_cases h3 : U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry
+      · rw [ite_eq_left h3]
+        have hgt : decide (U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry) = true :=
+          decide_eq_true h3
+        unfold fundingOwedCore at hgt
+        simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
+          decide_true, hnlt, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, ite_false, ite_true,
+          Nat.reduceAdd]
+        exact ⟨rfl, rfl⟩
+      · rw [ite_eq_right h3]
+        have hgt : decide (U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry) = false :=
+          decide_eq_false_iff_not.mpr h3
+        unfold fundingOwedCore at hgt
+        simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
+          decide_true, hnlt, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, ite_false, ite_true,
+          Nat.reduceAdd]
+        exact ⟨trivial, trivial⟩
+
 end Spec
+

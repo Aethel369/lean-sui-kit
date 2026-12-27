@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+* `Spec/MoveVM`: `le`, `gt`, `ge` (u64 and u128), `sub`/`eq` on u128, `callFn`/`callFnN` (entry states of free
+  functions); `lakefile.toml`: `defaultTargets = ["Kit", "Spec", "Spec.Perps"]` so `lake build` compiles the perps layer.
+* `Spec/Perps.lean`: `fundingOwedProgram` / `fundingOwed_exec` — the 40 instructions of
+  `perps::market::funding_owed_of` for every `size acc entry` (branches `acc <= entry`, `size == 0`, the u128
+  product/division and the clamp to `MAX_U64`; the `u128` multiplication overflow is the one hypothesis).
+
+
 ## 0.3.0
 
 * `Spec/U128.lean`: a 128-bit unsigned (`Fin (2^128)`) because Lean core has no `UInt128`: `ofNat`/`ofU64` (mod
