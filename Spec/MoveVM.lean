@@ -1,5 +1,6 @@
 import Kit
 import Lean
+import Spec.U128
 
 /-!
 # A Move bytecode subset and its refinement
@@ -36,6 +37,10 @@ inductive Ins where
   | eq
   | not
   | ldU64 (v : UInt64)
+  | ldConst128 (v : U128)
+  | castU128
+  | castU64
+  | div
   | ldTrue
   | ldFalse
   | pop
@@ -50,6 +55,7 @@ inductive Ins where
 the first parameter of `&mut T`. -/
 inductive Operand where
   | u64 (x : UInt64)
+  | u128 (x : U128)
   | bool (b : Bool)
   | obj
   | field (k : Nat)
@@ -98,6 +104,24 @@ def step (code : List Ins) (m : M) : Step :=
       | [] => .err (.moveAbort 0x20002)
       | v :: t => .yield { m with stack := t, locals := m.locals.set i v, pc := m.pc + 1 }
     | .ldU64 v => .yield { m with stack := .u64 v :: m.stack, pc := m.pc + 1 }
+    | .ldConst128 v => .yield { m with stack := .u128 v :: m.stack, pc := m.pc + 1 }
+    | .castU128 =>
+      match m.stack with
+      | .u64 a :: t => .yield { m with stack := .u128 (U128.ofU64 a) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .castU64 =>
+      match m.stack with
+      | .u128 a :: t => .yield { m with stack := .u64 (U128.toU64 a) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .div =>
+      match m.stack with
+      | .u128 b :: .u128 a :: t =>
+        if b = 0 then .err .arithmeticOverflow
+        else .yield { m with stack := .u128 (U128.div a b) :: t, pc := m.pc + 1 }
+      | .u64 b :: .u64 a :: t =>
+        if b = 0 then .err .arithmeticOverflow
+        else .yield { m with stack := .u64 (a / b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
     | .pop =>
       match m.stack with
       | [] => .err (.moveAbort 0x20002)
@@ -138,6 +162,11 @@ def step (code : List Ins) (m : M) : Step :=
         if a == 0 then .yield { m with stack := .u64 0 :: t, pc := m.pc + 1 }
         else if (a * b) / a == b then .yield { m with stack := .u64 (a * b) :: t, pc := m.pc + 1 }
         else .err .arithmeticOverflow
+      | .u128 b :: .u128 a :: t =>
+        if a = 0 then .yield { m with stack := .u128 0 :: t, pc := m.pc + 1 }
+        else if U128.div (U128.mul a b) a = b then
+          .yield { m with stack := .u128 (U128.mul a b) :: t, pc := m.pc + 1 }
+        else .err .arithmeticOverflow
       | _ => .err (.moveAbort 0x20002)
     | .lt =>
       match m.stack with
@@ -172,6 +201,10 @@ def exec (code : List Ins) : Nat → M → Out
     | .yield m' => exec code fuel m'
     | .done m' => .ok m'
     | .err e => .err e
+
+/-- A free function of `u64` parameters: the arguments are the locals, in order. -/
+def callArgs (args : List UInt64) : M :=
+  { pc := 0, locals := args.map Operand.u64, stack := [], obj := [] }
 
 /-- Enter a one-object function `(obj : &mut T, amt : u64)`. -/
 def callMachine (fs : List UInt64) (amt : UInt64) : M :=
@@ -263,6 +296,20 @@ theorem guard_exec (a : UInt64) (tl : List UInt64) (amt : UInt64) :
     have hlt : a < amt := by rw [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le] at *; omega
     simp only [exec, guardProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
       hlt, decide_true, Bool.not_true, ite_false, Bool.false_eq_true, List.set_cons_zero, List.set_cons_succ, Nat.reduceAdd]
+
+/-! ## Layer 1: the pure `u128` functions of `perps::market`
+
+The compiled bodies (sui 1.86.1): `notional_of(size, price) = ((size as u128) * (price as u128)) / 1000000`
+(8 instructions: `MoveLoc CastU128 MoveLoc CastU128 Mul LdConst(u128) Div Ret`) and
+`funding_delta(price, rate_bps, elapsed) = (price * rate_bps * elapsed) / (10000 * 3600000)` (13 instructions).
+These are the two functions of the module whose bytecode needs no frames, no object and no framework call. -/
+
+def notionalProgram : List Ins :=
+  [.moveLoc 0, .castU128, .moveLoc 1, .castU128, .mul, .ldConst128 (U128.ofNat 1000000), .div, .ret]
+
+def fundingDeltaProgram : List Ins :=
+  [.moveLoc 0, .castU128, .moveLoc 1, .castU128, .mul, .moveLoc 2, .castU128, .mul,
+   .ldConst128 (U128.ofNat 10000), .ldConst128 (U128.ofNat 3600000), .mul, .div, .ret]
 
 /-! ## Refinement of a `MoveCall` on an object
 

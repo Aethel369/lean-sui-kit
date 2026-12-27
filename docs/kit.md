@@ -22,7 +22,9 @@ lsk verify               print the leansui `verify-object` command
 | `Kit/Coins.lean` | `splitCoin`, `mergeCoins`, `transferObject`; exact effects and `supply ty s' = supply ty s` for each. |
 | `Kit/Call.lean` | `moveCallFieldAdd`: a `MoveCall` of one object `&mut T` and one `u64` on a struct of `u64` fields. |
 | `Kit/Export.lean` | `cmdsJson`, `ptbScript`: the block's commands as JSON and as `sui client ptb` arguments. |
-| `Spec/MoveVM.lean` | `Ins` (the bytecode subset: locals, borrows, `add`/`sub`/`mul`, `lt`/`eq`/`not`, `ldU64`/`ldTrue`/`ldFalse`, `brTrue`/`brFalse`/`branch` with absolute targets, `abort`, `pop`, `ret`), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`; `addProgram`/`add_exec`, `subProgram`/`sub_exec`, `guardProgram`/`guard_exec`, `add_refines`. |
+| `Spec/U128.lean` | the 128-bit unsigned the VM uses (`Fin (2^128)`): `ofNat`, `ofU64`, `mul`, `div`, `toNat` lemmas. |
+| `Spec/Perps.lean` | bytecode-level refinement, layer 1: `notionalProgram`/`notional_exec`, `fundingDeltaProgram`/`fundingDelta_exec`, `notional_val_eq`. |
+| `Spec/MoveVM.lean` | `Ins` (the bytecode subset: `ldConst128`, `castU128`, `castU64`, `div`, locals, borrows, `add`/`sub`/`mul`, `lt`/`eq`/`not`, `ldU64`/`ldTrue`/`ldFalse`, `brTrue`/`brFalse`/`branch` with absolute targets, `abort`, `pop`, `ret`), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`; `addProgram`/`add_exec`, `subProgram`/`sub_exec`, `guardProgram`/`guard_exec`, `add_refines`. |
 | `Spec/Decode.lean` | `resolveProgram`: a compiled `.mv` read with leansui's own decoder (`Move.Format.deserialize`) as `Spec.Ins`, with field handles resolved to `u64`-field indices. `checkAdd`. |
 | `Spec/Auto.lean` | `refine_auto`: applies a refinement theorem of `Spec` or a `Kit` step theorem. |
 | `bin/lsk`, `bin/LskMain.lean` | The CLI and the Lean side of it (`lskTool`). |

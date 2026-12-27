@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+* `Spec/U128.lean`: a 128-bit unsigned (`Fin (2^128)`) because Lean core has no `UInt128`: `ofNat`/`ofU64` (mod
+  2^128), `mul`, `div`, `toNat` lemmas and `ofU64_eq_zero_iff`; division never wraps (`div_val_eq`).
+* `Spec/MoveVM`: `Spec.Ins` gains `ldConst128`, `castU128`, `castU64`, `div`; `Operand.u128`; `callArgs` for free
+  functions of `u64` arguments. `Spec/Perps.lean`: the bytecode of `perps::market::notional_of` (8 instructions) and
+  `perps::market::funding_delta` (13) — `notionalProgram`/`fundingDeltaProgram` with `notional_exec`,
+  `fundingDelta_exec` (every argument; the `u128` multiplication overflow is the only abort, with the hypotheses
+  pinned to the VM's own `mul`/`div` overflow check) and `notional_val_eq` (the result as a `Nat` is
+  `size * price / 1000000`).
+
+
 ## 0.2.0
 
 * `Spec.exec`: `sub`, `mul`, `lt`, `eq`, `not`, `ldTrue`, `ldFalse`, `brTrue`, `brFalse`, `branch`, `abort` (absolute
