@@ -72,6 +72,16 @@ theorem ofU64_eq_zero_iff (a : UInt64) : ofU64 a = 0 ↔ a = 0 := by
 @[simp] theorem mul_zero (a : U128) : mul a 0 = 0 := by
   apply Fin.ext; simp [mul_val]
 
+/-- Two `u64`s multiplied as `u128` always fit: `a * b < 2^128`. -/
+theorem mul_ofU64_lt (a b : UInt64) : (ofU64 a).val * (ofU64 b).val < 2 ^ 128 := by
+  simp only [ofU64_val]
+  have ha : a.toNat < 2 ^ 64 := UInt64.toNat_lt a
+  have hb : b.toNat < 2 ^ 64 := UInt64.toNat_lt b
+  have h1 : a.toNat * b.toNat < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul'' ha hb
+  have h2 : 2 ^ 64 * 2 ^ 64 = 2 ^ 128 := by rw [← Nat.pow_add]
+  rw [← h2]
+  exact h1
+
 theorem ofNat_eq_zero_iff (n : Nat) : ofNat n = 0 ↔ n % 2 ^ 128 = 0 := by
   constructor
   · intro h; have hv := congrArg Fin.val h; simpa using hv

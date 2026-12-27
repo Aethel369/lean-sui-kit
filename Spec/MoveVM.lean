@@ -41,6 +41,7 @@ inductive Ins where
   | not
   | ldU64 (v : UInt64)
   | ldConst128 (v : U128)
+  | ldU128 (v : U128)
   | castU128
   | castU64
   | div
@@ -108,6 +109,7 @@ def step (code : List Ins) (m : M) : Step :=
       | v :: t => .yield { m with stack := t, locals := m.locals.set i v, pc := m.pc + 1 }
     | .ldU64 v => .yield { m with stack := .u64 v :: m.stack, pc := m.pc + 1 }
     | .ldConst128 v => .yield { m with stack := .u128 v :: m.stack, pc := m.pc + 1 }
+    | .ldU128 v => .yield { m with stack := .u128 v :: m.stack, pc := m.pc + 1 }
     | .castU128 =>
       match m.stack with
       | .u64 a :: t => .yield { m with stack := .u128 (U128.ofU64 a) :: t, pc := m.pc + 1 }
@@ -152,6 +154,9 @@ def step (code : List Ins) (m : M) : Step :=
       | .u64 b :: .u64 a :: t =>
         if a + b < a then .err .arithmeticOverflow
         else .yield { m with stack := .u64 (a + b) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t =>
+        if (U128.add a b).val < a.val then .err .arithmeticOverflow
+        else .yield { m with stack := .u128 (U128.add a b) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .sub =>
       match m.stack with
