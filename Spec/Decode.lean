@@ -27,6 +27,18 @@ def u64FieldIndex (m : CompiledModule) (fh : FieldHandle) : Except String Nat :=
   if fh.field >= m.identifiers.size then throw "field handle: bad name index"
   pure (sdef.fields.toList.take fh.field |>.countP (fun f => isU64Sig f.signature))
 
+/-- A ULEB128 `u64` (the encoding of an `abort` constant in the constant pool). -/
+def ulebOf (b : ByteArray) : Option UInt64 := Id.run do
+  let mut v : UInt64 := 0
+  let mut shift : UInt64 := 0
+  for i in [0:10] do
+    if i < b.size then
+      let byte := b[i]!.toUInt64
+      v := v ||| ((byte &&& 0x7f) <<< shift)
+      if (byte &&& 0x80) == 0 then return some v
+      shift := shift + 7
+  return none
+
 def toIns (m : CompiledModule) (ins : Bytecode) : Except String Ins :=
   if ins.op == Opcode.copyLoc then .ok (.copyLoc ins.idx)
   else if ins.op == Opcode.moveLoc then .ok (.moveLoc ins.idx)
@@ -35,6 +47,23 @@ def toIns (m : CompiledModule) (ins : Bytecode) : Except String Ins :=
   else if ins.op == Opcode.pop then .ok .pop
   else if ins.op == Opcode.ret then .ok .ret
   else if ins.op == Opcode.add then .ok .add
+  else if ins.op == Opcode.sub then .ok .sub
+  else if ins.op == Opcode.mul then .ok .mul
+  else if ins.op == Opcode.lt then .ok .lt
+  else if ins.op == Opcode.eq then .ok .eq
+  else if ins.op == Opcode.not then .ok .not
+  else if ins.op == Opcode.ldTrue then .ok .ldTrue
+  else if ins.op == Opcode.ldFalse then .ok .ldFalse
+  else if ins.op == Opcode.brTrue then .ok (.brTrue ins.idx)
+  else if ins.op == Opcode.brFalse then .ok (.brFalse ins.idx)
+  else if ins.op == Opcode.branch then .ok (.branch ins.idx)
+  else if ins.op == Opcode.abort then do
+    let c ← match m.constantPool[ins.idx]? with
+      | some c => pure c
+      | none => throw "abort: bad constant index"
+    match ulebOf c.data with
+    | some v => pure (.abort v)
+    | none => throw "abort: the constant is not a u64"
   else if ins.op == Opcode.readRef then .ok .readRef
   else if ins.op == Opcode.writeRef then .ok .writeRef
   else if ins.op == Opcode.immBorrowField || ins.op == Opcode.mutBorrowField then do
@@ -71,6 +100,19 @@ def checkAdd (m : CompiledModule) : Except String Unit := do
   let prog ← resolveProgram m "add"
   if prog == addProgram then pure ()
   else throw s!"counter::add is not addProgram: {repr prog}"
+
+/-- `counter::sub`, when the module has it, is `Spec.subProgram`. -/
+def checkSub (m : CompiledModule) : Except String Unit := do
+  if !(functionsOf m).any (·.1 == "sub") then pure ()
+  else do
+    let prog ← resolveProgram m "sub"
+    if prog == subProgram then pure ()
+    else throw s!"counter::sub is not subProgram: {repr prog}"
+
+/-- Both functions of `Move/sources/counter.move` that the kit has a machine semantic for. -/
+def checkCounter (m : CompiledModule) : Except String Unit := do
+  checkAdd m
+  checkSub m
 
 def decodeBytes (bs : ByteArray) : Except String CompiledModule :=
   match deserialize bs BinaryConfig.default with

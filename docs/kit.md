@@ -22,7 +22,7 @@ lsk verify               print the leansui `verify-object` command
 | `Kit/Coins.lean` | `splitCoin`, `mergeCoins`, `transferObject`; exact effects and `supply ty s' = supply ty s` for each. |
 | `Kit/Call.lean` | `moveCallFieldAdd`: a `MoveCall` of one object `&mut T` and one `u64` on a struct of `u64` fields. |
 | `Kit/Export.lean` | `cmdsJson`, `ptbScript`: the block's commands as JSON and as `sui client ptb` arguments. |
-| `Spec/MoveVM.lean` | `Ins` (the bytecode subset), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`, `addProgram` and the proofs `add_exec`, `moveCallFieldAdd_cons`, `add_refines_iff`, `add_refines`. |
+| `Spec/MoveVM.lean` | `Ins` (the bytecode subset: locals, borrows, `add`/`sub`/`mul`, `lt`/`eq`/`not`, `ldU64`/`ldTrue`/`ldFalse`, `brTrue`/`brFalse`/`branch` with absolute targets, `abort`, `pop`, `ret`), `exec` (its machine, exact per instruction), `ModuleSpec`, `RefinesModule`; `addProgram`/`add_exec`, `subProgram`/`sub_exec`, `guardProgram`/`guard_exec`, `add_refines`. |
 | `Spec/Decode.lean` | `resolveProgram`: a compiled `.mv` read with leansui's own decoder (`Move.Format.deserialize`) as `Spec.Ins`, with field handles resolved to `u64`-field indices. `checkAdd`. |
 | `Spec/Auto.lean` | `refine_auto`: applies a refinement theorem of `Spec` or a `Kit` step theorem. |
 | `bin/lsk`, `bin/LskMain.lean` | The CLI and the Lean side of it (`lskTool`). |
@@ -103,8 +103,18 @@ lsk verify               print the leansui `verify-object` command
 - `struct Counter` needs `public struct Counter` from edition 2024 on.
 - `lsk` uses a `path` dependency on the kit (no GitHub repository is needed to `lsk new` a project).
 
+## Devnet
+
+`lsk devnet` (documented in `DEVNET.md` of `lean-sui-proofs` / `-amm` / `-launch` for what devnet in sui 1.86 needs):
+it publishes the template project with `sui client test-publish --build-env testnet Move`, creates the shared
+`Counter`, does a real `add(7)`, and compares `lskTool verdict` (the model's `Spec.exec` verdict for the counter's
+value before the call) with `sui client ptb --dry-run` for `add(7)` (success) and `add(2^64-1)` on 7 (arithmetic
+abort). Requires `SUI_CONFIG_DIR` pointing at a funded devnet wallet (`~/.sui-devnet`) with `devnet` active; set
+`LSK_PKG`/`LSK_CTR` to skip the publish. What it compares is success/abort, not gas or the error code.
+
 ## Reproduce
 
 ```
 bin/lsk new hello && cd hello && lsk build && lsk test && lsk prove
+SUI_CONFIG_DIR=~/.sui-devnet lsk devnet
 ```

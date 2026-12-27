@@ -7,6 +7,7 @@ Build a Sui Move package and prove, in Lean 4, what a programmable transaction b
     bin/lsk build     # lake build; sui move build; the .mv is checked to be the literal the proof is about
     bin/lsk test      # the model on concrete blocks; sui move test if the package has tests
     bin/lsk prove     # #print axioms: only propext, Classical.choice, Quot.sound
+    bin/lsk devnet    # publish on devnet and compare the model's verdict with `sui client ptb --dry-run`
 
 `lsk new hello --cpi` gives the coin-payment template instead of the counter.
 

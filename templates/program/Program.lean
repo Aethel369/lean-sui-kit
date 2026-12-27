@@ -45,4 +45,23 @@ theorem add_ok {counter : ObjectId} {amt : UInt64} {s s' : PTBState} {u : Unit}
     Kit.moveCallFieldAdd_ok hwf h
   exact ⟨o, o', fs, m, h1, h2, h3, h4, h5, h6, h7, h8, hwf', h9, h10⟩
 
+/-- `counter::sub`'s bytecode (`Spec.subProgram`, decoded from the module by `lsk test`) on a field value `a`: when
+`amt ≤ a` the field becomes `a - amt` and the call returns; otherwise it aborts with the arithmetic error. -/
+theorem sub_ok {a : UInt64} {tl : List UInt64} {amt : UInt64} :
+    (amt ≤ a → ∃ m', Spec.exec Spec.subProgram 9 (Spec.callMachine (a :: tl) amt) = .ok m' ∧
+      m'.obj = (a - amt) :: tl) ∧
+    (a < amt → Spec.exec Spec.subProgram 9 (Spec.callMachine (a :: tl) amt) = .err .arithmeticOverflow) := by
+  constructor
+  · intro h
+    rw [Spec.sub_exec]
+    simp [h]
+  · intro h
+    have h' : ¬ amt ≤ a := by
+      intro hle
+      have h1 : a.toNat < amt.toNat := UInt64.lt_iff_toNat_lt.mp h
+      have h2 : amt.toNat ≤ a.toNat := UInt64.le_iff_toNat_le.mp hle
+      omega
+    rw [Spec.sub_exec]
+    simp [h']
+
 end Program

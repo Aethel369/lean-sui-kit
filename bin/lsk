@@ -5,6 +5,7 @@
 #   lsk build                lake build; `sui move build`; check the module is the program the proof is about
 #   lsk test                 build, then run the model's own checks and `sui move test` if the package has tests
 #   lsk prove                check the axioms of every theorem listed in Proof/Axioms.lean
+#   lsk devnet               publish to devnet (test-publish) and compare the model's verdict with dry runs
 #   lsk deploy               print the commands that publish the package
 #   lsk verify               print the command that verifies a published object with leansui
 set -eu
@@ -62,6 +63,43 @@ case ${1:-} in
     echo "creado $n/. Siguiente: cd $n && lsk build && lsk test && lsk prove"
     ;;
   build) build ;;
+  devnet)
+    [ -f lakefile.toml ] || die "no lakefile.toml aquí: run lsk new <name> first"
+    export SUI_CONFIG_DIR="${SUI_CONFIG_DIR:-$HOME/.sui-devnet}"
+    envname=$(sui client active-env 2>/dev/null | tail -1 | tr -d '[:space:]')
+    [ "$envname" = "devnet" ] || die "activa devnet con tu wallet: SUI_CONFIG_DIR=$SUI_CONFIG_DIR sui client switch --env devnet"
+    build
+    if [ -n "${LSK_PKG:-}" ] && [ -n "${LSK_CTR:-}" ]; then
+      pkg=$LSK_PKG; ctr=$LSK_CTR
+      echo "reusing devnet package $pkg and Counter $ctr"
+    else
+      out=$(sui client test-publish --build-env testnet Move --gas-budget 2000000000 --json) || { printf '%s\n' "$out" | tail -3; die "test-publish failed (faucet? saldo?)"; }
+      pkg=$(printf '%s' "$out" | python3 "$kit/bin/lskfield.py" packageId)
+      [ "$pkg" != "none" ] || die "no packageId in the publish output"
+      echo "devnet package (ephemeral): $pkg"
+      out=$(sui client ptb --move-call "${pkg}::counter::create" --gas-budget 300000000 --json) || { printf '%s\n' "$out" | tail -3; die "counter::create failed"; }
+      ctr=$(printf '%s' "$out" | python3 "$kit/bin/lskfield.py" shared-id)
+      [ "$ctr" != "none" ] || die "no shared Counter in the create output"
+      echo "Counter (shared): $ctr"
+    fi
+    ensure_tool
+    bad=0
+    # dry run of add(7) on a counter at 0: the model says ok, devnet must succeed
+    v=$("$tool" verdict add 0 7)
+    out=$(sui client ptb --dry-run --move-call "${pkg}::counter::add" "@$ctr" 7 --json 2>&1) || true
+    st=$(printf '%s' "$out" | python3 "$kit/bin/lskfield.py" dryrun)
+    if [ "$v" = "ok" ] && [ "$st" = "success" ]; then echo "AGREE    counter::add(7) on value 0: model=$v devnet=$st"
+    else echo "DISAGREE counter::add(7) on value 0: model=$v devnet=$st"; bad=1; fi
+    # put the counter at 7 for real, then the model says add(2^64-1) overflows and devnet must refuse it
+    out=$(sui client ptb --move-call "${pkg}::counter::add" "@$ctr" 7 --gas-budget 300000000 --json) || { printf '%s\n' "$out" | tail -3; die "counter::add(7) failed"; }
+    v=$("$tool" verdict add 7 18446744073709551615)
+    out=$(sui client ptb --dry-run --move-call "${pkg}::counter::add" "@$ctr" 18446744073709551615 --json 2>&1) || true
+    st=$(printf '%s' "$out" | python3 "$kit/bin/lskfield.py" dryrun)
+    if [ "$v" != "ok" ] && [ "$st" = "failure" ]; then echo "AGREE    counter::add(2^64-1) on value 7: model=$v devnet=$st"
+    else echo "DISAGREE counter::add(2^64-1) on value 7: model=$v devnet=$st"; bad=1; fi
+    [ "$bad" = 0 ] || die "the model and devnet disagree"
+    echo "devnet: model and devnet agree on both dry runs"
+    ;;
   test)
     build
     "$tool" test
@@ -82,5 +120,5 @@ case ${1:-} in
   verify)
     echo "leansui verify-object <package-id>   (client RunVerifyObject de github.com/tidedata/leansui)"
     ;;
-  *) die "uso: lsk {new <name> [--cpi]|build|test|prove|deploy|verify}" ;;
+  *) die "uso: lsk {new <name> [--cpi]|build|test|prove|devnet|deploy|verify}" ;;
 esac

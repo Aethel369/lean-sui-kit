@@ -30,8 +30,19 @@ inductive Ins where
   | readRef
   | writeRef
   | add
+  | sub
+  | mul
+  | lt
+  | eq
+  | not
   | ldU64 (v : UInt64)
+  | ldTrue
+  | ldFalse
   | pop
+  | brTrue (target : Nat)
+  | brFalse (target : Nat)
+  | branch (target : Nat)
+  | abort (code : UInt64)
   | ret
   deriving Repr, DecidableEq, Inhabited
 
@@ -39,6 +50,7 @@ inductive Ins where
 the first parameter of `&mut T`. -/
 inductive Operand where
   | u64 (x : UInt64)
+  | bool (b : Bool)
   | obj
   | field (k : Nat)
   | uninit
@@ -114,6 +126,44 @@ def step (code : List Ins) (m : M) : Step :=
         if a + b < a then .err .arithmeticOverflow
         else .yield { m with stack := .u64 (a + b) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
+    | .sub =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t =>
+        if a < b then .err .arithmeticOverflow
+        else .yield { m with stack := .u64 (a - b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .mul =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t =>
+        if a == 0 then .yield { m with stack := .u64 0 :: t, pc := m.pc + 1 }
+        else if (a * b) / a == b then .yield { m with stack := .u64 (a * b) :: t, pc := m.pc + 1 }
+        else .err .arithmeticOverflow
+      | _ => .err (.moveAbort 0x20002)
+    | .lt =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a < b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .eq =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a == b) :: t, pc := m.pc + 1 }
+      | .bool y :: .bool x :: t => .yield { m with stack := .bool (x == y) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .not =>
+      match m.stack with
+      | .bool x :: t => .yield { m with stack := .bool (!x) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .ldTrue => .yield { m with stack := .bool true :: m.stack, pc := m.pc + 1 }
+    | .ldFalse => .yield { m with stack := .bool false :: m.stack, pc := m.pc + 1 }
+    | .brTrue target =>
+      match m.stack with
+      | .bool x :: t => .yield { m with stack := t, pc := (if x then target else m.pc + 1) }
+      | _ => .err (.moveAbort 0x20002)
+    | .brFalse target =>
+      match m.stack with
+      | .bool x :: t => .yield { m with stack := t, pc := (if !x then target else m.pc + 1) }
+      | _ => .err (.moveAbort 0x20002)
+    | .branch target => .yield { m with pc := target }
+    | .abort code => .err (.moveAbort code)
 
 def exec (code : List Ins) : Nat → M → Out
   | 0, _ => .err (.moveAbort 0xf0001)
@@ -171,6 +221,48 @@ theorem add_exec (a : UInt64) (tl : List UInt64) (amt : UInt64) :
   · rename_i h
     simp only [exec, addProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
       lt_add_of_overflow h, List.set_cons_zero, List.set_cons_succ, ite_true]
+
+/-! ## `counter::sub` and a guard with a branch
+
+`sub` compiles to the same shape as `add` with `Sub` in place of `Add`; `guardProgram` is the shape of an
+`assert!`: read the field, compare with the argument with `Lt`, `BrFalse` past an `Abort` with the code. -/
+
+def subProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 0, .readRef, .moveLoc 1, .sub, .moveLoc 0, .mutBorrowField 0, .writeRef, .ret]
+
+theorem sub_exec (a : UInt64) (tl : List UInt64) (amt : UInt64) :
+    exec subProgram 9 (callMachine (a :: tl) amt) =
+      if amt ≤ a then
+        .ok { pc := 8, locals := [.uninit, .uninit], stack := [], obj := (a - amt) :: tl }
+      else .err .arithmeticOverflow := by
+  split
+  · rename_i h
+    have hlt : ¬ (a < amt) := by rw [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le] at *; omega
+    simp only [exec, subProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      hlt, List.set_cons_zero, List.set_cons_succ, ite_false, Nat.reduceAdd]
+  · rename_i h
+    have hlt : a < amt := by rw [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le] at *; omega
+    simp only [exec, subProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      hlt, List.set_cons_zero, List.set_cons_succ, ite_true]
+
+def guardProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 0, .readRef, .moveLoc 1, .lt, .brFalse 7, .abort 9, .ret]
+
+/-- `assert!(value >= amt)` on field 0: returns when the field is at least `amt`, aborts with 9 otherwise. -/
+theorem guard_exec (a : UInt64) (tl : List UInt64) (amt : UInt64) :
+    exec guardProgram 8 (callMachine (a :: tl) amt) =
+      if amt ≤ a then
+        .ok { pc := 7, locals := [.obj, .uninit], stack := [], obj := a :: tl }
+      else .err (.moveAbort 9) := by
+  split
+  · rename_i h
+    have hlt : ¬ (a < amt) := by rw [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le] at *; omega
+    simp only [exec, guardProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      hlt, decide_false, Bool.not_false, List.set_cons_zero, List.set_cons_succ, ite_true, Nat.reduceAdd]
+  · rename_i h
+    have hlt : a < amt := by rw [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le] at *; omega
+    simp only [exec, guardProgram, callMachine, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      hlt, decide_true, Bool.not_true, ite_false, Bool.false_eq_true, List.set_cons_zero, List.set_cons_succ, Nat.reduceAdd]
 
 /-! ## Refinement of a `MoveCall` on an object
 

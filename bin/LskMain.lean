@@ -27,14 +27,28 @@ def decodeFile (path : String) : IO CM := do
 
 def cmdCheck (path : String) : IO UInt32 := do
   let m ← decodeFile path
-  match Spec.checkAdd m with
+  match Spec.checkCounter m with
   | .ok () =>
-    IO.println s!"OK  {path}: module `{Spec.moduleName m}`, function `add` is exactly Spec.addProgram"
-    IO.println s!"    {repr Spec.addProgram}"
+    IO.println s!"OK  {path}: module `{Spec.moduleName m}`, functions `add` (and `sub`, when present) are the Spec programs"
+    IO.println s!"    add: {repr Spec.addProgram}"
     pure 0
   | .error e =>
     IO.println s!"FAIL {path}: {e}"
     pure 1
+
+/-- The model's verdict for `counter::add` or `counter::sub` on a counter whose field is `init`: `ok` or
+`err:<err>`. -/
+def cmdVerdict (prog initStr amtStr : String) : IO UInt32 := do
+  let some init := initStr.toNat? | die s!"not a number: {initStr}"
+  let some amt := amtStr.toNat? | die s!"not a number: {amtStr}"
+  let initU : UInt64 := UInt64.ofNat init
+  let amtU : UInt64 := UInt64.ofNat amt
+  let out := if prog == "sub" then Spec.exec Spec.subProgram 9 (Spec.callMachine [initU] amtU)
+    else Spec.exec Spec.addProgram 9 (Spec.callMachine [initU] amtU)
+  match out with
+  | .ok _ => IO.println "ok"
+  | .err e => IO.println s!"err:{repr e}"
+  pure 0
 
 def cmdDecode (path : String) : IO UInt32 := do
   let m ← decodeFile path
@@ -125,6 +139,19 @@ def cmdTest : IO UInt32 := do
     (match exec Spec.addProgram 9 (callMachine [5] 18446744073709551615) with
      | .err .arithmeticOverflow => true | _ => false)
   total := total + t; ok := ok + o
+  -- 6. counter::sub: 7 - 2 = 5; 2 - 7 is arithmeticOverflow; the guard branches on Lt and aborts 9
+  let (t, o) ← check "counter::sub: 7 - 2 = 5"
+    (match exec Spec.subProgram 9 (callMachine [7] 2) with | .ok m => m.obj == [5] | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) ← check "counter::sub: 2 - 7 is arithmeticOverflow"
+    (match exec Spec.subProgram 9 (callMachine [2] 7) with | .err .arithmeticOverflow => true | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) ← check "guard: 7 >= 5 returns"
+    (match exec Spec.guardProgram 8 (callMachine [7] 5) with | .ok _ => true | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) ← check "guard: 3 >= 5 aborts with 9"
+    (match exec Spec.guardProgram 8 (callMachine [3] 5) with | .err (.moveAbort 9) => true | _ => false)
+  total := total + t; ok := ok + o
   IO.println s!"{ok}/{total} checks passed"
   pure (if ok == total then 0 else 1)
 
@@ -138,6 +165,7 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["check", path] => cmdCheck path
   | ["decode", path] => cmdDecode path
+  | ["verdict", prog, init, amt] => cmdVerdict prog init amt
   | ["test"] => cmdTest
   | ["ptb"] => cmdPtb
   | _ =>

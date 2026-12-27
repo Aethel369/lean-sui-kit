@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+* `Spec.exec`: `sub`, `mul`, `lt`, `eq`, `not`, `ldTrue`, `ldFalse`, `brTrue`, `brFalse`, `branch`, `abort` (absolute
+  branch targets as in the bytecode) and a `bool` operand; `subProgram`/`sub_exec` (u64 subtraction with the
+  underflow abort) and `guardProgram`/`guard_exec` (`assert!`: `lt` + `brFalse` past an `abort 9`).
+* `Spec/Decode`: the new opcodes, `abort` constant decoding (ULEB128), `checkSub`, `checkCounter` (checks `add` and,
+  when the module has it, `sub`).
+* `lskTool verdict <add|sub> <init> <amt>`: the model's verdict for a counter at `<init>`, used by `lsk devnet`.
+* `lsk devnet`: publishes the project on devnet (`sui client test-publish`), creates the shared `Counter`, does a
+  real `add(7)` and compares the model's verdict with `sui client ptb --dry-run` on `add(7)` and `add(2^64-1)`
+  (success and arithmetic-abort); reuses `LSK_PKG`/`LSK_CTR` when set.
+* Template `counter.move`: `sub`; template `Program.lean`: `sub_ok`; `lskTool test`: 15 checks.
+
+
 ## 0.1.0
 
 * `Kit/`: PTB model (`Obj`, `PTBM`, `PTBM.run`, `Err`), checks, overflow-checked arithmetic, `SplitCoins`/`MergeCoins`/
