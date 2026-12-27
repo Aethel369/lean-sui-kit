@@ -168,5 +168,122 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
           Nat.reduceAdd]
         exact ⟨trivial, trivial⟩
 
+/-- `perps::market::pnl_of(size : u64, entry : u64, mark : u64, is_long : bool) : u64`, 44 instructions. -/
+def pnlProgram : List Ins :=
+  [.moveLoc 3, .brFalse 7,
+   .moveLoc 2, .moveLoc 1, .stLoc 5, .stLoc 4, .branch 11,
+   .moveLoc 1, .moveLoc 2, .stLoc 5, .stLoc 4,
+   .moveLoc 4, .moveLoc 5, .stLoc 9, .stLoc 8,
+   .copyLoc 8, .copyLoc 9, .le, .brFalse 22,
+   .ldTrue, .stLoc 6, .branch 26,
+   .copyLoc 0, .ldU64 0, .eq, .stLoc 6,
+   .moveLoc 6, .brFalse 31,
+   .ldU64 0, .stLoc 7, .branch 42,
+   .moveLoc 0, .castU128, .moveLoc 8, .moveLoc 9, .sub, .castU128, .mul,
+   .ldConst128 (U128.ofNat 1000000), .div, .castU64, .stLoc 7,
+   .moveLoc 7, .ret]
+
+/-- The entry state of `pnl_of`: its four parameters and the six locals the compiler allocated. -/
+def pnlInit (size entry mark : UInt64) (isLong : Bool) : M :=
+  { pc := 0,
+    locals := [.u64 size, .u64 entry, .u64 mark, .bool isLong, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit],
+    stack := [], obj := [] }
+
+/-- `size * d / 1000000` in 128-bit arithmetic, back to `u64`. -/
+def pnlCore (size d : UInt64) : UInt64 :=
+  (U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 d)) (U128.ofNat 1000000)).toU64
+
+/-- The value `pnl_of` returns: 0 unless the price moved in the position's favour and the size is not 0. -/
+def pnlResult (size entry mark : UInt64) (isLong : Bool) : UInt64 :=
+  match isLong with
+  | true => if mark ≤ entry ∨ size = 0 then 0 else pnlCore size (mark - entry)
+  | false => if entry ≤ mark ∨ size = 0 then 0 else pnlCore size (entry - mark)
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
+    (hov : ∀ d : UInt64, U128.ofU64 size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 d)) (U128.ofU64 size) = U128.ofU64 d) :
+    match exec pnlProgram 44 (pnlInit size entry mark isLong) with
+    | .ok m => m.stack = [.u64 (pnlResult size entry mark isLong)] ∧ m.pc = 43
+    | .err _ => False := by
+  have h10 : U128.ofNat 1000000 ≠ 0 := U128.ofNat_ne_zero (n := 1000000) (by decide)
+  have hbeq : ∀ (b : UInt64), b = 0 → (b == 0) = true := by
+    intro b h; simp [h]
+  have hbne : ∀ (b : UInt64), b ≠ 0 → (b == 0) = false := by
+    intro b h
+    cases hh : (b == 0)
+    · rfl
+    · exact absurd (beq_iff_eq.mp hh) h
+  have hne0 : ∀ (b : UInt64), b ≠ 0 → U128.ofU64 b ≠ 0 := by
+    intro b hc hz
+    exact hc ((U128.ofU64_eq_zero_iff b).mp hz)
+  cases isLong with
+  | true =>
+    simp only [pnlResult]
+    by_cases h1 : mark ≤ entry
+    · have h1t : (mark ≤ entry) = True := eq_true h1
+      have hb : decide (mark ≤ entry) = true := decide_eq_true h1
+      simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        List.set_cons_zero, List.set_cons_succ, h1t, true_or, ite_true, hb, decide_true, Bool.not_true,
+        Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
+      simp
+    · have hb : decide (mark ≤ entry) = false := decide_eq_false_iff_not.mpr h1
+      have h1f : (mark ≤ entry) = False := eq_false h1
+      have hnlt : ¬ (mark < entry) := by
+        intro hc
+        rw [UInt64.lt_iff_toNat_lt] at hc
+        exact h1 (by rw [UInt64.le_iff_toNat_le]; exact Nat.le_of_lt hc)
+      by_cases h2 : size = 0
+      · have h2t : (size = 0) = True := eq_true h2
+        have hin : (size == 0) = true := hbeq size h2
+        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+          List.set_cons_zero, List.set_cons_succ, h1f, false_or, h2t, ite_true, hb, hin, decide_true,
+          decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
+        simp
+      · have h2f : (size = 0) = False := eq_false h2
+        have hsz : (size == 0) = false := hbne size h2
+        have hne : U128.ofU64 size ≠ 0 := hne0 size h2
+        have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 (mark - entry)))
+            (U128.ofU64 size) = U128.ofU64 (mark - entry) := hov (mark - entry) hne
+        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+          List.set_cons_zero, List.set_cons_succ, h1f, h2f, false_or, or_false, ite_false, hb, hsz,
+          hnlt, hne, hmul, pnlCore, h10, decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true,
+          ite_true, Nat.reduceAdd]
+        simp
+  | false =>
+    simp only [pnlResult]
+    by_cases h1 : entry ≤ mark
+    · have h1t : (entry ≤ mark) = True := eq_true h1
+      have hb : decide (entry ≤ mark) = true := decide_eq_true h1
+      simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        List.set_cons_zero, List.set_cons_succ, h1t, true_or, ite_true, hb, decide_true, Bool.not_true,
+        Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
+      simp
+    · have hb : decide (entry ≤ mark) = false := decide_eq_false_iff_not.mpr h1
+      have h1f : (entry ≤ mark) = False := eq_false h1
+      have hnlt : ¬ (entry < mark) := by
+        intro hc
+        rw [UInt64.lt_iff_toNat_lt] at hc
+        exact h1 (by rw [UInt64.le_iff_toNat_le]; exact Nat.le_of_lt hc)
+      by_cases h2 : size = 0
+      · have h2t : (size = 0) = True := eq_true h2
+        have hin : (size == 0) = true := hbeq size h2
+        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+          List.set_cons_zero, List.set_cons_succ, h1f, false_or, h2t, ite_true, hb, hin, decide_true,
+          decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
+        simp
+      · have h2f : (size = 0) = False := eq_false h2
+        have hsz : (size == 0) = false := hbne size h2
+        have hne : U128.ofU64 size ≠ 0 := hne0 size h2
+        have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 (entry - mark)))
+            (U128.ofU64 size) = U128.ofU64 (entry - mark) := hov (entry - mark) hne
+        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+          List.set_cons_zero, List.set_cons_succ, h1f, h2f, false_or, or_false, ite_false, hb, hsz,
+          hnlt, hne, hmul, pnlCore, h10, decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true,
+          ite_true, Nat.reduceAdd]
+        simp
+
 end Spec
 

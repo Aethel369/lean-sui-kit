@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+* `Spec/Perps.lean`: `pnlProgram` / `pnl_exec` — the 44 instructions of `perps::market::pnl_of` for every
+  `(size, entry, mark, is_long)`: the `is_long` branch selecting `hi`/`lo`, the `le`/`eq` booleans, the `u64` `sub`
+  and the `u128` product/division, with `pnlCore`/`pnlResult` as the result function. The model uses `match is_long`
+  (an `if` on a `Bool` does not reduce after `cases`), and each branch passes `eq_true`/`eq_false` plus the
+  `decide`/`==` facts to `simp only`; `set_option maxHeartbeats 4000000 in` for the 44-step run.
+
+
 ## 0.4.0
 
 * `Spec/MoveVM`: `le`, `gt`, `ge` (u64 and u128), `sub`/`eq` on u128, `callFn`/`callFnN` (entry states of free
