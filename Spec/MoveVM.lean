@@ -34,6 +34,9 @@ inductive Ins where
   | sub
   | mul
   | lt
+  | le
+  | gt
+  | ge
   | eq
   | not
   | ldU64 (v : UInt64)
@@ -155,6 +158,9 @@ def step (code : List Ins) (m : M) : Step :=
       | .u64 b :: .u64 a :: t =>
         if a < b then .err .arithmeticOverflow
         else .yield { m with stack := .u64 (a - b) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t =>
+        if a < b then .err .arithmeticOverflow
+        else .yield { m with stack := .u128 (U128.sub a b) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .mul =>
       match m.stack with
@@ -171,11 +177,28 @@ def step (code : List Ins) (m : M) : Step :=
     | .lt =>
       match m.stack with
       | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a < b) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (a < b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .le =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a ≤ b) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (a ≤ b) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .gt =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (b < a) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (b < a) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .ge =>
+      match m.stack with
+      | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (b ≤ a) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (b ≤ a) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .eq =>
       match m.stack with
       | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a == b) :: t, pc := m.pc + 1 }
       | .bool y :: .bool x :: t => .yield { m with stack := .bool (x == y) :: t, pc := m.pc + 1 }
+      | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (decide (a = b)) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .not =>
       match m.stack with
@@ -205,6 +228,14 @@ def exec (code : List Ins) : Nat → M → Out
 /-- A free function of `u64` parameters: the arguments are the locals, in order. -/
 def callArgs (args : List UInt64) : M :=
   { pc := 0, locals := args.map Operand.u64, stack := [], obj := [] }
+
+/-- A free function: the arguments are the locals, in order (any mix of operand kinds). -/
+def callFn (args : List Operand) : M :=
+  { pc := 0, locals := args, stack := [], obj := [] }
+
+/-- A free function with `n` locals: the arguments, then `.uninit` up to `n`. -/
+def callFnN (n : Nat) (args : List Operand) : M :=
+  { pc := 0, locals := args ++ List.replicate (n - args.length) .uninit, stack := [], obj := [] }
 
 /-- Enter a one-object function `(obj : &mut T, amt : u64)`. -/
 def callMachine (fs : List UInt64) (amt : UInt64) : M :=

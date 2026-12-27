@@ -22,8 +22,11 @@ def add (a b : U128) : U128 := ofNat (a.val + b.val)
 def mul (a b : U128) : U128 := ofNat (a.val * b.val)
 def div (a b : U128) : U128 := ofNat (a.val / b.val)
 
+def sub (a b : U128) : U128 := ofNat (a.val - b.val)
+
 def ofU64 (a : UInt64) : U128 := ofNat a.toNat
 def toU64 (a : U128) : UInt64 := UInt64.ofNat a.val
+@[simp] theorem sub_val (a b : U128) : (sub a b).val = (a.val - b.val) % 2 ^ 128 := rfl
 
 @[simp] theorem ofNat_val (n : Nat) : (ofNat n).val = n % 2 ^ 128 := rfl
 @[simp] theorem add_val (a b : U128) : (add a b).val = (a.val + b.val) % 2 ^ 128 := rfl
