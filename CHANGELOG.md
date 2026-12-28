@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.1
+
+* `bin/LskMain.lean` (`lskTool test`, now 20/20): five regression checks for the machine arms added for
+  `settle_close` 205–245 — `balJoinField` returns `.u64 (v + amt)` and updates `liquidity`; `freezeRef` on a
+  `.marketRef` followed by `objectIdMarket` yields `.addr`; `packClosed` builds `.event` and `emitClosed` drops it;
+  `coinFromBalance` accepts `.ctxRef` above `.bal`; `tableBorrow` + `mutBorrowField`/`writeRef` on `.acctField`
+  zeroes `Account.size`. (Each probe program needs a trailing `.ret`: `exec` keeps fetching past the last instruction
+  otherwise.)
+
 ## 0.19.0
 
 * `Spec/Perps.lean`: `settleCloseFinishProgram` / `settleCloseFinish_exec` — `settle_close` instructions 205–245:

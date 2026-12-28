@@ -152,6 +152,34 @@ def cmdTest : IO UInt32 := do
   let (t, o) ← check "guard: 3 >= 5 aborts with 9"
     (match exec Spec.guardProgram 8 (callMachine [3] 5) with | .err (.moveAbort 9) => true | _ => false)
   total := total + t; ok := ok + o
+  -- 7. settle_close machine arms: balance join returns the new amount, freezeRef on a market ref,
+  -- packClosed/emitClosed, coin::from_balance with the context, table::borrow_mut + acct writes
+  let (t, o) <- check "balJoinField: 5 into 10 gives 15 and pushes the new amount"
+    (match exec [Spec.Ins.balJoinField 8, .ret] 3
+        { pc := 0, locals := [], stack := [.bal 5, .marketField 8], obj := [], mkt := { liquidity := 10 } } with
+     | .ok m => m.stack == [.u64 15] && m.mkt.liquidity == 15 | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) <- check "freezeRef + object::id<Market> yields an address"
+    (match exec [.freezeRef, .objectIdMarket, .ret] 4
+        { pc := 0, locals := [], stack := [.marketRef], obj := [] } with
+     | .ok m => m.stack == [.addr] | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) <- check "packClosed builds an event and emitClosed drops it"
+    (match exec [.packClosed, .emitClosed, .ret] 4
+        { pc := 0, locals := [], stack := [.u64 3, .u64 2, .u64 1, .addr, .addr], obj := [] } with
+     | .ok m => m.stack == [] | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) <- check "coin::from_balance with the ctx above the balance yields Coin<SUI>"
+    (match exec [.coinFromBalance, .ret] 3
+        { pc := 0, locals := [], stack := [.ctxRef, .bal 7], obj := [] } with
+     | .ok m => m.stack == [.coin 7] | _ => false)
+  total := total + t; ok := ok + o
+  let (t, o) <- check "table::borrow_mut + zeroing of Account.size"
+    (match exec [.tableBorrow, .stLoc 7, .ldU64 0, .copyLoc 7, .mutBorrowField 0, .writeRef, .ret] 12
+        { pc := 0, locals := List.replicate 8 .uninit,
+          stack := [.addr, .marketField 6], obj := [], acct := { size := 9 } } with
+     | .ok m => m.acct.size == 0 && m.locals[7]? == some .acctRef | _ => false)
+  total := total + t; ok := ok + o
   IO.println s!"{ok}/{total} checks passed"
   pure (if ok == total then 0 else 1)
 
