@@ -285,5 +285,103 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
           ite_true, Nat.reduceAdd]
         simp
 
+/-- `perps::market::funding_rate_bps(long_size, short_size, funding_bps) : u64`, 39 instructions. -/
+def fundingRateProgram : List Ins :=
+  [.copyLoc 0, .castU128, .copyLoc 1, .castU128, .add, .stLoc 6,
+   .copyLoc 6, .ldU128 0, .eq, .brFalse 13,
+   .ldU64 0, .stLoc 4, .branch 37,
+   .copyLoc 0, .copyLoc 1, .gt, .brFalse 22,
+   .moveLoc 0, .moveLoc 1, .sub, .stLoc 3, .branch 26,
+   .moveLoc 1, .moveLoc 0, .sub, .stLoc 3,
+   .moveLoc 3, .stLoc 5,
+   .moveLoc 2, .castU128, .moveLoc 5, .castU128, .mul,
+   .moveLoc 6, .div, .castU64, .stLoc 4,
+   .moveLoc 4, .ret]
+
+def fundingRateInit (long short fb : UInt64) : M :=
+  { pc := 0, locals := [.u64 long, .u64 short, .u64 fb, .uninit, .uninit, .uninit, .uninit],
+    stack := [], obj := [] }
+
+def fundingRateTotal (long short : UInt64) : U128 := U128.add (U128.ofU64 long) (U128.ofU64 short)
+
+def fundingRateSkew (long short : UInt64) : UInt64 := if short < long then long - short else short - long
+
+def fundingRateRatio (long short fb : UInt64) : UInt64 :=
+  (U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (fundingRateSkew long short)))
+    (fundingRateTotal long short)).toU64
+
+def fundingRateResult (long short fb : UInt64) : UInt64 :=
+  if fundingRateTotal long short = 0 then 0 else fundingRateRatio long short fb
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 6000000 in
+theorem fundingRate_exec (long short fb : UInt64) :
+    match exec fundingRateProgram 39 (fundingRateInit long short fb) with
+    | .ok m => m.stack = [.u64 (fundingRateResult long short fb)] ∧ m.pc = 38
+    | .err _ => False := by
+  have haddov : U128.addOverflow (U128.ofU64 long) (U128.ofU64 short) = false :=
+    U128.addOverflow_ofU64 long short
+  unfold fundingRateResult
+  by_cases ht : fundingRateTotal long short = 0
+  · have hP : U128.add (U128.ofU64 long) (U128.ofU64 short) = 0 := by
+      unfold fundingRateTotal at ht; exact ht
+    have hPt : (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = True := eq_true hP
+    have htb : decide (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = true := decide_eq_true hP
+    rw [ite_eq_left ht]
+    simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal, haddov,
+      hPt, htb, decide_true, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true,
+      Nat.reduceAdd]
+    simp
+  · rw [ite_eq_right ht]
+    have hPn : ¬ (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) := by
+      unfold fundingRateTotal at ht; exact ht
+    have hPnf : (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = False := eq_false hPn
+    have htb : decide (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = false :=
+      decide_eq_false_iff_not.mpr hPn
+    by_cases hsk : short < long
+    · have hsb : decide (short < long) = true := decide_eq_true hsk
+      have hskT : (short < long) = True := eq_true hsk
+      have hsub : ¬ (long < short) := fun hc => Nat.lt_asymm hc hsk
+      have hsubE : (long < short) = False := eq_false hsub
+      by_cases hfb : U128.ofU64 fb = 0
+      · have hfbT : (U128.ofU64 fb = 0) = True := eq_true hfb
+        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
+          fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskT, hsb, hsubE, hfbT, hfb,
+          U128.zero_mul, decide_true, decide_false, Bool.not_true, Bool.not_false,
+          Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+        simp
+      · have hfbF : (U128.ofU64 fb = 0) = False := eq_false hfb
+        have hfbne : fb ≠ 0 := fun h => hfb ((U128.ofU64_eq_zero_iff fb).mpr h)
+        have hmul : U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (long - short)))
+            (U128.ofU64 fb) = U128.ofU64 (long - short) := U128.div_mul_ofU64_of_ne hfbne
+        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
+          fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskT, hsb, hsubE, hfbF, hPn, hmul,
+          decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
+          ite_true, Nat.reduceAdd]
+        simp
+    · have hsb : decide (short < long) = false := decide_eq_false_iff_not.mpr hsk
+      have hskF : (short < long) = False := eq_false hsk
+      by_cases hfb : U128.ofU64 fb = 0
+      · have hfbT : (U128.ofU64 fb = 0) = True := eq_true hfb
+        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
+          fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskF, hsb, hsk, hfbT, hfb,
+          U128.zero_mul, decide_true, decide_false, Bool.not_true, Bool.not_false,
+          Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+        simp
+      · have hfbF : (U128.ofU64 fb = 0) = False := eq_false hfb
+        have hfbne : fb ≠ 0 := fun h => hfb ((U128.ofU64_eq_zero_iff fb).mpr h)
+        have hmul : U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (short - long)))
+            (U128.ofU64 fb) = U128.ofU64 (short - long) := U128.div_mul_ofU64_of_ne hfbne
+        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
+          fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskF, hsb, hsk, hfbF, hPn, hmul,
+          decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
+          ite_true, Nat.reduceAdd]
+        simp
+
 end Spec
 

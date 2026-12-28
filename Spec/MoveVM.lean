@@ -155,7 +155,7 @@ def step (code : List Ins) (m : M) : Step :=
         if a + b < a then .err .arithmeticOverflow
         else .yield { m with stack := .u64 (a + b) :: t, pc := m.pc + 1 }
       | .u128 b :: .u128 a :: t =>
-        if (U128.add a b).val < a.val then .err .arithmeticOverflow
+        if U128.addOverflow a b then .err .arithmeticOverflow
         else .yield { m with stack := .u128 (U128.add a b) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .sub =>

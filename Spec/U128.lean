@@ -82,6 +82,35 @@ theorem mul_ofU64_lt (a b : UInt64) : (ofU64 a).val * (ofU64 b).val < 2 ^ 128 :=
   rw [← h2]
   exact h1
 
+/-- The overflow test of `u128` `Add` as the machine evaluates it. -/
+def addOverflow (a b : U128) : Bool := decide ((add a b).val < a.val)
+
+/-- Two `u64`s added as `u128` never overflow. -/
+theorem addOverflow_ofU64 (a b : UInt64) : addOverflow (ofU64 a) (ofU64 b) = false := by
+  unfold addOverflow
+  rw [decide_eq_false_iff_not]
+  simp only [add_val, ofU64_val]
+  have hsumN : a.toNat + b.toNat < 2 ^ 128 := by
+    have hl := UInt64.toNat_lt a
+    have hs := UInt64.toNat_lt b
+    have h1 : a.toNat + b.toNat < 2 ^ 64 + 2 ^ 64 := Nat.add_lt_add hl hs
+    have h2 : (2 : Nat) ^ 64 + 2 ^ 64 = 2 ^ 65 := by
+      rw [show (65 : Nat) = 64 + 1 from rfl, Nat.pow_succ, Nat.mul_two]
+    have h3 : (2 : Nat) ^ 65 < 2 ^ 128 := Nat.pow_lt_pow_right (by decide) (by decide)
+    omega
+  rw [Nat.mod_eq_of_lt hsumN]
+  exact Nat.not_lt.mpr (Nat.le_add_right a.toNat b.toNat)
+
+/-- `b * a / a = b` in `u128` for a non-zero `u64` divisor: the exact division of the funding rate. -/
+theorem div_mul_ofU64_of_ne {a b : UInt64} (ha : a ≠ 0) :
+    div (mul (ofU64 a) (ofU64 b)) (ofU64 a) = ofU64 b := by
+  apply Fin.ext
+  rw [div_val_eq, mul_val_eq_of_fits (mul_ofU64_lt a b)]
+  simp only [ofU64_val]
+  have ha0 : a.toNat ≠ 0 := fun h => ha (UInt64.toNat_inj.mp (by simpa using h))
+  have hpos : 0 < a.toNat := Nat.pos_of_ne_zero ha0
+  exact Nat.mul_div_right b.toNat hpos
+
 theorem ofNat_eq_zero_iff (n : Nat) : ofNat n = 0 ↔ n % 2 ^ 128 = 0 := by
   constructor
   · intro h; have hv := congrArg Fin.val h; simpa using hv

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+* `Spec/U128.lean`: `addOverflow` (the `u128` `Add` overflow test as a Bool), `addOverflow_ofU64` (two `u64`s added
+  in `u128` never overflow) and `div_mul_ofU64_of_ne` (`(ofU64 a * ofU64 b).div (ofU64 a) = ofU64 b` for `a ≠ 0`).
+* `Spec/MoveVM`: the `u128` `Add` arm of `Spec.exec` tests `U128.addOverflow`.
+* `Spec/Perps.lean`: `fundingRateProgram` / `fundingRate_exec` — the 39 instructions of
+  `perps::market::funding_rate_bps` for every `(long_size, short_size, funding_bps)`, unconditional: `total = 0` → 0,
+  `short < long` → `long - short`, else `short - long`, and `funding_bps * skew / total` in `u128` (no overflow, by
+  `addOverflow_ofU64` and `div_mul_ofU64_of_ne` instead of hypotheses).
+
 ## 0.5.0
 
 * `Spec/Perps.lean`: `pnlProgram` / `pnl_exec` — the 44 instructions of `perps::market::pnl_of` for every
