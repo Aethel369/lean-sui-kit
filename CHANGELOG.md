@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.22.0
+
+* Removed the `callAccrue`-as-identity limitation of 0.21.0: `Ins.callAccrue` now applies the real
+  `accrueModel` (the function `accrue_exec` proves the 90 instructions of `accrue` compute, aborts included), so
+  `withdrawGate_exec` concludes `m.mkt = s'` from `hacc : accrueModel s p now = .ok s'`. To break the import cycle,
+  `MarketState`, `AccountState` (structures) and `accrueElapsed`/`accrueTotal`/`accrueDelta`/`accrueStep`/`accrueModel`
+  moved from `Spec/Perps.lean` and `Spec/MoveVM.lean` into `Spec/PerpsDefs.lean` (which now imports `Kit` and opens it).
+  Axioms of `withdrawGate_exec` unchanged: `[propext, Classical.choice, Quot.sound]`; `lskTool test` 20/20.
+* Still a modeling note: the `callPriceChecked` arm reproduces the price/abort behaviour of `price_checked`
+  (aborts 3/2, freshness `ts ≤ now`, `now - ts ≤ max_age_ms`) but the equivalence between the arm and
+  `priceCheckedProgram` is not yet a proved lemma.
+
 ## 0.21.0
 
 * `Spec/Perps.lean`: `withdrawGateProgram` / `withdrawGate_exec` — `withdraw` instructions 15–39: `price_checked`

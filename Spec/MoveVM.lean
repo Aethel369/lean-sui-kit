@@ -104,39 +104,6 @@ inductive Operand where
   | uninit
   deriving Repr, DecidableEq, Inhabited
 
-/-- The `Market` fields `accrue` reads and writes, in the order the `Spec` programs index them:
-0 `long_size`, 1 `short_size`, 2 `funding_bps`, 3 `last_funding_ms` (`u64`), 4 `funding_long`, 5 `funding_short`
-(`u128`). These are the fields of `Market` whose type is a single `u64`/`u128` token, in declaration order. -/
-structure MarketState where
-  longSize : UInt64 := 0
-  shortSize : UInt64 := 0
-  fundingBps : UInt64 := 0
-  lastFundingMs : UInt64 := 0
-  fundingLong : U128 := 0
-  fundingShort : U128 := 0
-  /-- The `SUI` balance of `Market.vault` (field 7) and `Market.liquidity` (field 8); `Market.accounts` is field 6. -/
-  vault : UInt64 := 0
-  liquidity : UInt64 := 0
-  /-- `Market.open_fee_bps` (field 9). -/
-  openFeeBps : UInt64 := 0
-  /-- `Market.insurance` (field 10). -/
-  insurance : UInt64 := 0
-  deriving Repr, DecidableEq, Inhabited
-
-/-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/
-def MarketState.balOf (s : MarketState) : Nat → Option UInt64
-  | 7 => some s.vault
-  | 8 => some s.liquidity
-  | 10 => some s.insurance
-  | _ => none
-
-/-- Set a `Balance<SUI>` field of `Market` to a new amount. -/
-def MarketState.setBal (s : MarketState) : Nat → UInt64 → Option MarketState
-  | 7, v => some { s with vault := v }
-  | 8, v => some { s with liquidity := v }
-  | 10, v => some { s with insurance := v }
-  | _, _ => none
-
 /-- Read a `Market` field through a reference (`readRef`). -/
 def MarketState.read (s : MarketState) : Nat → Option Operand
   | 0 => some (.u64 s.longSize)
@@ -164,16 +131,6 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 9, .u64 x => some { s with openFeeBps := x }
   | 10, .bal x => some { s with insurance := x }
   | _, _ => none
-
-/-- The fields of the `Account` a `settle_close` works on, in the order the `Spec` programs index them:
-0 `size : u64`, 1 `is_long : bool`, 2 `entry_price : u64`, 3 `funding_entry : u128`, 4 `collateral : u64`. -/
-structure AccountState where
-  size : UInt64 := 0
-  isLong : Bool := true
-  entryPrice : UInt64 := 0
-  fundingEntry : U128 := 0
-  collateral : UInt64 := 0
-  deriving Repr, DecidableEq, Inhabited
 
 /-- Read an `Account` field through a reference (`readRef`). -/
 def AccountState.read (a : AccountState) : Nat → Option Operand
@@ -461,10 +418,13 @@ def step (code : List Ins) (m : M) : Step :=
           else .err (.moveAbort 2)
       | _ => .err (.moveAbort 0x20002)
     | .callAccrue =>
-      -- `Call accrue(&mut Market, u64, u64)`: modeled as the identity on `mkt` here; its funding effect is
-      -- proved separately by `accrue_exec` and composing it into this frame is still pending.
+      -- `Call accrue(&mut Market, u64, u64)`: the effect of the callee as `accrue_exec` proves it
+      -- (`accrueModel` is what the 90 instructions of `accrue` compute, including their aborts).
       match m.stack with
-      | .u64 _ :: .u64 _ :: .marketRef :: t => .yield { m with stack := t, pc := m.pc + 1 }
+      | .u64 now :: .u64 price :: .marketRef :: t =>
+        match accrueModel m.mkt price now with
+        | .ok s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
+        | .error e => .err e
       | _ => .err (.moveAbort 0x20002)
     | .callSender =>
       -- `Call tx_context::sender(&TxContext): address`: the caller's address, an abstract `.addr`.

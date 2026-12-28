@@ -546,32 +546,6 @@ def accrueInit (s : MarketState) (price now : UInt64) : M :=
   { pc := 0, locals := [.marketRef, .u64 price, .u64 now, .uninit, .uninit, .uninit, .uninit],
     stack := [], obj := [], mkt := s }
 
-def accrueElapsed (s : MarketState) (now : UInt64) : UInt64 :=
-  if s.lastFundingMs < now then now - s.lastFundingMs else 0
-
-def accrueTotal (s : MarketState) : U128 :=
-  U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)
-
-def accrueDelta (s : MarketState) (price now : UInt64) : U128 :=
-  fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (accrueElapsed s now)
-
-def accrueStep (s : MarketState) (price now : UInt64) : Except Err MarketState :=
-  if s.shortSize < s.longSize then
-    if U128.addOverflow s.fundingLong (accrueDelta s price now) then .error .arithmeticOverflow
-    else .ok { s with fundingLong := U128.add s.fundingLong (accrueDelta s price now), lastFundingMs := now }
-  else if s.longSize < s.shortSize then
-    if U128.addOverflow s.fundingShort (accrueDelta s price now) then .error .arithmeticOverflow
-    else .ok { s with fundingShort := U128.add s.fundingShort (accrueDelta s price now), lastFundingMs := now }
-  else .ok { s with lastFundingMs := now }
-
-/-- The state `accrue` leaves: nothing if no time passed, else the funding accumulator of the crowded side grows
-and `last_funding_ms` becomes `now` (an overflowing `u128` accumulator aborts as in the VM). -/
-def accrueModel (s : MarketState) (price now : UInt64) : Except Err MarketState :=
-  if 0 < accrueElapsed s now then
-    if 0 < accrueTotal s then accrueStep s price now
-    else .ok { s with lastFundingMs := now }
-  else .ok s
-
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 5000 in
@@ -1273,11 +1247,11 @@ def withdrawGateInit (s : MarketState) (present : Bool) (p ts ma now : UInt64) :
 
 set_option linter.unusedSimpArgs false in
 set_option maxRecDepth 4000 in
-theorem withdrawGate_exec (s : MarketState) (present : Bool) (p ts ma now : UInt64)
-    (hp : p ≠ 0) (hts : ts ≤ now) (hage : now - ts ≤ ma) :
+theorem withdrawGate_exec (s s' : MarketState) (present : Bool) (p ts ma now : UInt64)
+    (hp : p ≠ 0) (hts : ts ≤ now) (hage : now - ts ≤ ma) (hacc : accrueModel s p now = .ok s') :
     match exec withdrawGateProgram 60 (withdrawGateInit s present p ts ma now) with
     | .ok m => present = true ∧ m.pc = 40 ∧ m.stack = [] ∧
-        m.locals[14]? = some (.u64 p) ∧ m.locals[17]? = some .addr ∧ m.mkt = s
+        m.locals[14]? = some (.u64 p) ∧ m.locals[17]? = some .addr ∧ m.mkt = s'
     | .err e => present = false ∧ e = .moveAbort 5 := by
   have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
   have hfr : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true ⟨hts, hage⟩
@@ -1285,13 +1259,13 @@ theorem withdrawGate_exec (s : MarketState) (present : Bool) (p ts ma now : UInt
   | true =>
     simp (config := { maxSteps := 4000000 }) only [exec, withdrawGateProgram, withdrawGateInit, step,
       MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
-      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, decide_true,
+      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, hacc, decide_true,
       decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
     simp (config := { maxSteps := 4000000 })
   | false =>
     simp (config := { maxSteps := 4000000 }) only [exec, withdrawGateProgram, withdrawGateInit, step,
       MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
-      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, decide_true,
+      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, hacc, decide_true,
       decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
     simp (config := { maxSteps := 4000000 })
 
