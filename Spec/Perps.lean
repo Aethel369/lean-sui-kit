@@ -104,15 +104,6 @@ def owedInit (size : UInt64) (acc entry : U128) : M :=
   { pc := 0, locals := [.u64 size, .u128 acc, .u128 entry, .uninit, .uninit, .uninit, .uninit],
     stack := [], obj := [] }
 
-def fundingOwedCore (size : UInt64) (acc entry : U128) : U128 :=
-  U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofNat 1000000)
-
-def fundingOwedResult (size : UInt64) (acc entry : U128) : UInt64 :=
-  if acc ≤ entry ∨ size = 0 then 0
-  else if U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry then
-    (U128.ofNat 18446744073709551615).toU64
-  else (fundingOwedCore size acc entry).toU64
-
 set_option linter.unusedSimpArgs false in
 theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
     (hov : U128.ofU64 size ≠ 0 → U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry))

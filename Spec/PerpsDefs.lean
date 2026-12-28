@@ -37,4 +37,15 @@ def fundingDeltaResult (price rate elapsed : UInt64) : U128 :=
   U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
     (U128.mul (U128.ofNat 10000) (U128.ofNat 3600000))
 
+/-- `funding_owed_of(size, acc_now, entry) : u64`: the funding accumulated since the position's entry. -/
+def fundingOwedCore (size : UInt64) (acc entry : U128) : U128 :=
+  U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofNat 1000000)
+
+def fundingOwedResult (size : UInt64) (acc entry : U128) : UInt64 :=
+  if acc ≤ entry ∨ size = 0 then 0
+  else if U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry then
+    (U128.ofNat 18446744073709551615).toU64
+  else (fundingOwedCore size acc entry).toU64
+
+
 end Spec

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.1
+
+* Machine prep for the rest of `settle_close`: `Ins.callFundingOwed` models `Call funding_owed_of(u64, u128, u128)`
+  (pops `size`, `acc_now`, `funding_entry`, pushes `fundingOwedResult`); `fundingOwedCore`/`fundingOwedResult` moved
+  to `Spec/PerfsDefs` (file `Spec/PerpsDefs.lean`) so the machine can use them.
+* Not proved yet: instructions 31–78 of `settle_close` (`acc_now`/`owed`/`gain`/`loss`, 48 instructions). Two
+  traps hit while trying: (1) the `is_long` branches have different lengths (44 vs 43 steps), so a fixed fuel count
+  runs one of them off the end of the program (`exec 0` is `.err (.moveAbort 0xf0001)`); end the program with a `.ret`
+  sentinel and give fuel above the longest path; (2) `cases ha : a.isLong` substitutes only the syntactic projection
+  in the goal — the `a.isLong` hidden inside `AccountState.read` after unfolding needs `ha` in the `simp` list.
+
 ## 0.10.0
 
 * **Layer 2/4 toward `settle_close`**: machine gains `AccountState` (size, isLong, entryPrice, fundingEntry,

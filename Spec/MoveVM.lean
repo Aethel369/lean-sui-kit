@@ -50,6 +50,7 @@ inductive Ins where
   | tableContains
   | tableBorrow
   | immBorrowLoc (i : Nat)
+  | callFundingOwed
   | castU128
   | castU64
   | div
@@ -279,6 +280,11 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .u64 fb :: .u64 short :: .u64 long :: t =>
         .yield { m with stack := .u64 (fundingRateResult long short fb) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callFundingOwed =>
+      match m.stack with
+      | .u128 fe :: .u128 acc :: .u64 size :: t =>
+        .yield { m with stack := .u64 (fundingOwedResult size acc fe) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .callFundingDelta =>
       match m.stack with
