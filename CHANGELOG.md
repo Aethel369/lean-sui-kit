@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.0
+
+* `Spec/Perps.lean`: `settlePayJoinProgram` / `settlePayJoin_exec` — `settle_close` instructions 143–155: `pay` into
+  local 16, the `pay > 0` test and the join `liquidity.join(settle.split(pay))` (`MutBorrowField 8`,
+  `MutBorrowLoc 19`, `balSplit`, `balJoinField 8`, `Pop`); exit `pc = 156` in both the skipped and the join path.
+  Postcondition: `pc = 156`, empty stack, `vault` unchanged, `decide (0 < pay) = true` with `liquidity' = liquidity +
+  pay`, `locals[19]? = some (.bal (settleAmt - pay))` and `locals[16]? = some .uninit`, or `decide (0 < pay) = false`
+  with the state untouched and `locals[16]? = some (.u64 pay)`. Conditional on `pay ≤ settleAmt` and
+  `¬ (liquidity + pay < liquidity)`. Axioms: `[propext, Classical.choice, Quot.sound]`.
+* Machine fix found with `#eval`: `balJoinField` now pushes `.u64 (v + amt)` (the framework's `balance::join` returns
+  the new amount; `settle_close` 155 is a `Pop`); `joinVault_conserves` postcondition updated to
+  `m.stack = [.u64 (s.vault + amt)]`.
+
 ## 0.16.0
 
 * `Spec/Perps.lean`: `settleFeeEffProgram` / `settleFeeEff_exec` — `settle_close` instructions 156–168:

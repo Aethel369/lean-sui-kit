@@ -339,7 +339,7 @@ def step (code : List Ins) (m : M) : Step :=
             if v + amt < v then .err .arithmeticOverflow
             else
               match m.mkt.setBal k (v + amt) with
-              | some s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
+              | some s' => .yield { m with stack := .u64 (v + amt) :: t, mkt := s', pc := m.pc + 1 }
               | none => .err (.moveAbort 0x2000b)
           | none => .err (.moveAbort 0x2000b)
         else .err (.moveAbort 0x20005)

@@ -827,7 +827,7 @@ theorem joinVault_conserves (s : MarketState) (amt : UInt64)
     (hno : ¬ (s.vault + amt < s.vault)) :
     ∀ m, exec joinVaultProg 2
         { pc := 0, locals := [], stack := [.bal amt, .marketField 7], obj := [], mkt := s } = .ok m →
-      m.stack = [] ∧ m.mkt.vault = s.vault + amt ∧ m.mkt.liquidity = s.liquidity := by
+      m.stack = [.u64 (s.vault + amt)] ∧ m.mkt.vault = s.vault + amt ∧ m.mkt.liquidity = s.liquidity := by
   intro m hm
   have hnoF : (s.vault + amt < s.vault) = False := eq_false hno
   simp (config := { maxSteps := 4000000 }) only [exec, joinVaultProg, step, List.getElem?_cons_zero, List.getElem?_cons_succ, MarketState.balOf,
@@ -1063,6 +1063,51 @@ theorem settleFeeEff_exec (s : MarketState) (fee settleAmt : UInt64) :
       List.set_cons_succ, hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
       Bool.not_true, Bool.not_false, Nat.reduceAdd]
     exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial, trivial⟩⟩
+
+/-- `settle_close` instructions 143–155: `pay` into local 16, then if `pay > 0` the join
+`liquidity.join(settle.split(pay))` (local 19 loses `pay`, `liquidity` gains `pay`). Exit pc 156 in both cases. -/
+def settlePayJoinProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .moveLoc 5, .stLoc 16,
+   .copyLoc 16, .ldU64 0, .gt, .brFalse 156,
+   .copyLoc 0, .mutBorrowField 8, .mutBorrowLoc 19, .moveLoc 16, .balSplit, .balJoinField 8, .pop,
+   .ret]
+
+def settlePayJoinInit (s : MarketState) (pay settleAmt : UInt64) : M :=
+  { pc := 143,
+    locals := [.marketRef, .uninit, .uninit, .uninit, .uninit, .u64 pay, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .bal settleAmt],
+    stack := [], obj := [], mkt := s }
+
+set_option linter.unusedSimpArgs false in
+theorem settlePayJoin_exec (s : MarketState) (pay settleAmt : UInt64)
+    (hle : pay ≤ settleAmt) (hno : ¬ (s.liquidity + pay < s.liquidity)) :
+    match exec settlePayJoinProgram 25 (settlePayJoinInit s pay settleAmt) with
+    | .ok m => m.pc = 156 ∧ m.stack = [] ∧ m.mkt.vault = s.vault ∧
+        ((decide ((0 : UInt64) < pay) = true ∧
+            m.mkt.liquidity = s.liquidity + pay ∧
+            m.locals[19]? = some (.bal (settleAmt - pay)) ∧
+            m.locals[16]? = some .uninit) ∨
+         (decide ((0 : UInt64) < pay) = false ∧ m.mkt = s ∧
+            m.locals[16]? = some (.u64 pay) ∧ m.locals[19]? = some (.bal settleAmt)))
+    | .err _ => False := by
+  have hleT : (pay ≤ settleAmt) = True := eq_true hle
+  have hnoF : (s.liquidity + pay < s.liquidity) = False := eq_false hno
+  cases hd : decide ((0 : UInt64) < pay) with
+  | true =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settlePayJoinProgram, settlePayJoinInit, step,
+      MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hd, hleT, hnoF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inl ⟨trivial, trivial, trivial, trivial⟩⟩
+  | false =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settlePayJoinProgram, settlePayJoinInit, step,
+      MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hd, hleT, hnoF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial, trivial, trivial⟩⟩
 
 end Spec
 
