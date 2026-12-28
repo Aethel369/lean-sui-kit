@@ -1,6 +1,6 @@
 import Kit
 import Lean
-import Spec.U128
+import Spec.PerpsDefs
 
 /-!
 # A Move bytecode subset and its refinement
@@ -42,6 +42,7 @@ inductive Ins where
   | ldU64 (v : UInt64)
   | ldConst128 (v : U128)
   | ldU128 (v : U128)
+  | callPnl
   | castU128
   | castU64
   | div
@@ -110,6 +111,13 @@ def step (code : List Ins) (m : M) : Step :=
     | .ldU64 v => .yield { m with stack := .u64 v :: m.stack, pc := m.pc + 1 }
     | .ldConst128 v => .yield { m with stack := .u128 v :: m.stack, pc := m.pc + 1 }
     | .ldU128 v => .yield { m with stack := .u128 v :: m.stack, pc := m.pc + 1 }
+    | .callPnl =>
+      -- `Call pnl_of(size, entry_price, price, is_long)`: the frame of the callee is its `pnlProgram` run, and
+      -- `pnl_exec` proved that it returns `pnlResult` on every argument.
+      match m.stack with
+      | .bool isLong :: .u64 price :: .u64 entry :: .u64 size :: t =>
+        .yield { m with stack := .u64 (pnlResult size entry price isLong) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
     | .castU128 =>
       match m.stack with
       | .u64 a :: t => .yield { m with stack := .u128 (U128.ofU64 a) :: t, pc := m.pc + 1 }
@@ -164,7 +172,7 @@ def step (code : List Ins) (m : M) : Step :=
         if a < b then .err .arithmeticOverflow
         else .yield { m with stack := .u64 (a - b) :: t, pc := m.pc + 1 }
       | .u128 b :: .u128 a :: t =>
-        if a < b then .err .arithmeticOverflow
+        if U128.subOverflow a b then .err .arithmeticOverflow
         else .yield { m with stack := .u128 (U128.sub a b) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .mul =>

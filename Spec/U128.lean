@@ -85,6 +85,16 @@ theorem mul_ofU64_lt (a b : UInt64) : (ofU64 a).val * (ofU64 b).val < 2 ^ 128 :=
 /-- The overflow test of `u128` `Add` as the machine evaluates it. -/
 def addOverflow (a b : U128) : Bool := decide ((add a b).val < a.val)
 
+/-- The underflow test of `u128` `Sub` as the machine evaluates it. -/
+def subOverflow (a b : U128) : Bool := decide (a < b)
+
+/-- When `a ≤ b` fails, `a - b` in the VM does not underflow. -/
+theorem subOverflow_eq_false_of_not_le {a b : U128} (h : ¬ a ≤ b) : subOverflow a b = false := by
+  unfold subOverflow
+  rw [decide_eq_false_iff_not]
+  intro hc
+  exact h (by rw [Fin.le_def, Fin.lt_def] at *; exact Nat.le_of_lt hc)
+
 /-- Two `u64`s added as `u128` never overflow. -/
 theorem addOverflow_ofU64 (a b : UInt64) : addOverflow (ofU64 a) (ofU64 b) = false := by
   unfold addOverflow

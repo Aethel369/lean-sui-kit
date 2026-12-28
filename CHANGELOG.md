@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+* `Spec/PerpsDefs.lean`: `pnlCore`/`pnlResult` moved here so the machine can model `Call pnl_of`.
+* `Spec/MoveVM`: `Ins.callPnl` — `Call pnl_of(size, entry_price, price, is_long)`: pops the four arguments and
+  pushes `pnlResult` (the function `pnl_exec` proved the callee returns).
+* `Spec/U128.lean`: `subOverflow` / `subOverflow_eq_false_of_not_le`; the `u128` `Sub` arm of `Spec.exec` tests it.
+* `Spec/Perps.lean`: `equityProgram` / `equity_exec` — the 38 instructions of `perps::market::equity_of` for every
+  `(collateral, size, entry_price, is_long, price, funding_owed)`: two `callPnl` (`gain`, `loss`), the `u128` sums
+  `gross`/`debit`, the `Le` branch and `Sub`/`CastU64`; `equityModel` is `collateral + gain - loss - funding` floored
+  at 0. Axioms: `[propext, Classical.choice, Quot.sound]`. Layer 1 (the six pure functions of the module) is complete.
+
 ## 0.6.0
 
 * `Spec/U128.lean`: `addOverflow` (the `u128` `Add` overflow test as a Bool), `addOverflow_ofU64` (two `u64`s added

@@ -142,9 +142,7 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
         cases hh : (size == 0)
         · rfl
         · exact absurd (beq_iff_eq.mp hh) h2
-      have hnlt : ¬ (acc < entry) := by
-        intro hc
-        exact h1 (Nat.le_of_lt hc)
+      have hsubF : U128.subOverflow acc entry = false := U128.subOverflow_eq_false_of_not_le h1
       have hne : U128.ofU64 size ≠ 0 := fun hc => h2 ((U128.ofU64_eq_zero_iff size).mp hc)
       have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size)
           = U128.sub acc entry := hov hne
@@ -155,16 +153,16 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
         unfold fundingOwedCore at hgt
         simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
-          decide_true, hnlt, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, ite_false, ite_true,
+          decide_true, hsubF, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
           Nat.reduceAdd]
-        exact ⟨rfl, rfl⟩
+        simp
       · rw [ite_eq_right h3]
         have hgt : decide (U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry) = false :=
           decide_eq_false_iff_not.mpr h3
         unfold fundingOwedCore at hgt
         simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
-          decide_true, hnlt, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, ite_false, ite_true,
+          decide_true, hsubF, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
           Nat.reduceAdd]
         exact ⟨trivial, trivial⟩
 
@@ -189,16 +187,6 @@ def pnlInit (size entry mark : UInt64) (isLong : Bool) : M :=
     locals := [.u64 size, .u64 entry, .u64 mark, .bool isLong, .uninit, .uninit, .uninit, .uninit, .uninit,
       .uninit],
     stack := [], obj := [] }
-
-/-- `size * d / 1000000` in 128-bit arithmetic, back to `u64`. -/
-def pnlCore (size d : UInt64) : UInt64 :=
-  (U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 d)) (U128.ofNat 1000000)).toU64
-
-/-- The value `pnl_of` returns: 0 unless the price moved in the position's favour and the size is not 0. -/
-def pnlResult (size entry mark : UInt64) (isLong : Bool) : UInt64 :=
-  match isLong with
-  | true => if mark ≤ entry ∨ size = 0 then 0 else pnlCore size (mark - entry)
-  | false => if entry ≤ mark ∨ size = 0 then 0 else pnlCore size (entry - mark)
 
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 4000000 in
@@ -382,6 +370,72 @@ theorem fundingRate_exec (long short fb : UInt64) :
           decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
           ite_true, Nat.reduceAdd]
         simp
+
+/-- `perps::market::equity_of(collateral, size, entry_price, is_long, price, funding_owed) : u64`, 38 instructions
+(two `Call pnl_of`, the `u128` sums `gross`/`debit`, the `Le` branch and `Sub`/`CastU64`). -/
+def equityProgram : List Ins :=
+  [.copyLoc 1, .copyLoc 2, .copyLoc 4, .copyLoc 3, .callPnl, .stLoc 8,
+   .moveLoc 1, .moveLoc 4, .moveLoc 2, .moveLoc 3, .callPnl, .stLoc 10,
+   .moveLoc 0, .castU128, .moveLoc 8, .castU128, .add, .stLoc 9,
+   .moveLoc 10, .castU128, .moveLoc 5, .castU128, .add, .stLoc 7,
+   .copyLoc 9, .copyLoc 7, .le, .brFalse 31,
+   .ldU64 0, .stLoc 6, .branch 36,
+   .moveLoc 9, .moveLoc 7, .sub, .castU64, .stLoc 6,
+   .moveLoc 6, .ret]
+
+def equityInit (coll size entry price owed : UInt64) (isLong : Bool) : M :=
+  { pc := 0,
+    locals := [.u64 coll, .u64 size, .u64 entry, .bool isLong, .u64 price, .u64 owed, .uninit, .uninit,
+      .uninit, .uninit, .uninit],
+    stack := [], obj := [] }
+
+/-- The value `equity_of` returns: `collateral + gain - loss - funding`, floored at 0. -/
+def equityModel (coll size entry price owed : UInt64) (isLong : Bool) : UInt64 :=
+  if U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+      ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed) then 0
+  else (U128.sub (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong)))
+        (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed))).toU64
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 6000000 in
+theorem equity_exec (coll size entry price owed : UInt64) (isLong : Bool) :
+    match exec equityProgram 38 (equityInit coll size entry price owed isLong) with
+    | .ok m => m.stack = [.u64 (equityModel coll size entry price owed isLong)] ∧ m.pc = 37
+    | .err _ => False := by
+  have hov1 : U128.addOverflow (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong)) = false :=
+    U128.addOverflow_ofU64 coll (pnlResult size entry price isLong)
+  have hov2 : U128.addOverflow (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed) = false :=
+    U128.addOverflow_ofU64 (pnlResult size price entry isLong) owed
+  unfold equityModel
+  by_cases hle : U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+      ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)
+  · have hleT : (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+        ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = True := eq_true hle
+    have hloc : decide (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+        ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = true :=
+      decide_eq_true hle
+    simp only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, hov1, hov2, hleT, hloc, decide_true, Bool.not_true,
+      Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+    simp
+  · have hleF : (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+        ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = False := eq_false hle
+    have hloc : decide (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+        ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = false :=
+      decide_eq_false_iff_not.mpr hle
+    have hsubF : U128.subOverflow (U128.add (U128.ofU64 coll)
+          (U128.ofU64 (pnlResult size entry price isLong)))
+        (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = false :=
+      U128.subOverflow_eq_false_of_not_le hle
+    have hsubT : (U128.subOverflow (U128.add (U128.ofU64 coll)
+          (U128.ofU64 (pnlResult size entry price isLong)))
+        (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = true) = False := by
+      rw [hsubF]
+      exact Bool.false_eq_true
+    simp only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, hov1, hov2, hleF, hloc, hsubF, hsubT, decide_true, decide_false, Bool.not_true,
+      Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+    simp
 
 end Spec
 
