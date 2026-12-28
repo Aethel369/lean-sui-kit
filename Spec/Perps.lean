@@ -437,5 +437,89 @@ theorem equity_exec (coll size entry price owed : UInt64) (isLong : Bool) :
       Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     simp
 
+/-! ## Layer 2: references, `FreezeRef` and the clock (`price_checked`, 46 instructions) -/
+
+/-- `0 < x` from `x ≠ 0`, for `u64`. -/
+theorem u64_pos_of_ne_zero {x : UInt64} (h : x ≠ 0) : (0 : UInt64) < x := by
+  rw [UInt64.lt_iff_toNat_lt]
+  exact Nat.pos_of_ne_zero (fun hz => h (UInt64.toNat_inj.mp (by simpa using hz)))
+
+/-- `x ≠ 0` from `0 < x`, for `u64`. -/
+theorem u64_ne_zero_of_pos {x : UInt64} (h : (0 : UInt64) < x) : x ≠ 0 := by
+  intro hc
+  rw [hc] at h
+  exact Nat.lt_irrefl 0 (UInt64.lt_iff_toNat_lt.mp h)
+
+/-- `perps::market::price_checked(feed: &PriceFeed, clock: &Clock) : u64`, 46 instructions:
+`ImmBorrowField` + `ReadRef` on the feed (price, ts_ms, max_age_ms), `Call clock::timestamp_ms`, `Gt`/`Ge`/`Sub`/`Le`
+and the aborts 3 (`EBadPrice`) and 2 (`EStalePrice`). -/
+def priceCheckedProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 0, .readRef, .ldU64 0, .gt, .brFalse 7,
+   .branch 13,
+   .moveLoc 0, .pop, .moveLoc 1, .pop, .ldU64 3, .abort 3,
+   .moveLoc 1, .callTsMs, .stLoc 3,
+   .copyLoc 3, .copyLoc 0, .immBorrowField 1, .readRef, .ge, .brFalse 33,
+   .moveLoc 3, .copyLoc 0, .immBorrowField 1, .readRef, .sub,
+   .copyLoc 0, .immBorrowField 2, .readRef, .le, .stLoc 2, .branch 35,
+   .ldFalse, .stLoc 2,
+   .moveLoc 2, .brFalse 38,
+   .branch 42,
+   .moveLoc 0, .pop, .ldU64 2, .abort 2,
+   .moveLoc 0, .immBorrowField 0, .readRef, .ret]
+
+/-- The entry state of `price_checked`: the feed reference (its three `u64` fields: price, ts_ms, max_age_ms), the
+clock reference (holding `now`) and the two locals the compiler allocated (`%#1 : bool`, `now : u64`). -/
+def priceCheckedInit (price ts maxAge now : UInt64) : M :=
+  { pc := 0, locals := [.feedRef, .clockRef, .uninit, .uninit], stack := [],
+    obj := [], feed := [price, ts, maxAge], now := now }
+
+/-- What `price_checked` checks: a positive price, and a timestamp that is neither in the future nor too old. -/
+def priceCheckedOK (price ts maxAge now : UInt64) : Prop :=
+  price ≠ 0 ∧ ts ≤ now ∧ now - ts ≤ maxAge
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem priceChecked_exec (price ts maxAge now : UInt64) :
+    match exec priceCheckedProgram 46 (priceCheckedInit price ts maxAge now) with
+    | .ok m => m.stack = [.u64 price] ∧ m.pc = 45 ∧ priceCheckedOK price ts maxAge now
+    | .err e =>
+        (price = 0 ∧ e = .moveAbort 3) ∨
+        (price ≠ 0 ∧ (¬ ts ≤ now ∨ ¬ (now - ts ≤ maxAge)) ∧ e = .moveAbort 2) := by
+  by_cases hp : price = 0
+  · have hgF : decide ((0 : UInt64) < price) = false := by
+      rw [decide_eq_false_iff_not, hp]
+      intro hpos
+      exact Nat.lt_irrefl 0 (UInt64.lt_iff_toNat_lt.mp hpos)
+    simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hgF, decide_false, decide_true,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+    exact Or.inl ⟨hp, trivial⟩
+  · have hpg : decide ((0 : UInt64) < price) = true := decide_eq_true (u64_pos_of_ne_zero hp)
+    by_cases hs : ts ≤ now
+    · have hsb : decide (ts ≤ now) = true := decide_eq_true hs
+      have hsN : ts.toNat ≤ now.toNat := UInt64.le_iff_toNat_le.mp hs
+      have hsubE : (now < ts) = False :=
+        eq_false (fun hc => Nat.not_lt.mpr hsN (UInt64.lt_iff_toNat_lt.mp hc))
+      by_cases hm : now - ts ≤ maxAge
+      · have hmb : decide (now - ts ≤ maxAge) = true := decide_eq_true hm
+        simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, hmb, hsubE,
+          decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
+          ite_true, Nat.reduceAdd]
+        unfold priceCheckedOK
+        exact ⟨trivial, trivial, hp, hs, hm⟩
+      · have hmb : decide (now - ts ≤ maxAge) = false := decide_eq_false_iff_not.mpr hm
+        simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+          List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, hmb, hsubE,
+          decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
+          ite_true, Nat.reduceAdd]
+        exact Or.inr ⟨hp, Or.inr hm, trivial⟩
+    · have hsb : decide (ts ≤ now) = false := decide_eq_false_iff_not.mpr hs
+      simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, decide_true,
+        decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true,
+        Nat.reduceAdd]
+      exact Or.inr ⟨hp, Or.inl hs, trivial⟩
+
 end Spec
 

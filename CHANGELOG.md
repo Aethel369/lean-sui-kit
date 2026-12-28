@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+* **Layer 2** (references, `FreezeRef`, the clock): `Spec/MoveVM` gains the operands `feedRef`, `feedField k`,
+  `clockRef`; the state gains `feed : List UInt64` and `now : UInt64` (both with defaults, so existing initial states
+  are unaffected); `immBorrowField` on `feedRef` yields `feedField k` (read-only, `mutBorrowField` stays `obj`-only),
+  `readRef` reads `feed[k]`, `freezeRef` is the identity on references (`&mut T` → `&T`), and `callTsMs` models
+  `Call clock::timestamp_ms(&Clock)` (pops the clock reference, pushes `m.now`).
+* `Spec/Perps.lean`: `priceCheckedProgram` / `priceChecked_exec` — the 46 instructions of
+  `perps::market::price_checked(feed, clock)`: `ImmBorrowField`+`ReadRef` on `PriceFeed` (`price`=0, `ts_ms`=1,
+  `max_age_ms`=2, per the field-ordinal rule), `Call clock::timestamp_ms`, `Gt`/`Ge`/`Sub`/`Le`, the `BrFalse`/`Branch`
+  skeleton, and aborts 3 (`EBadPrice`) and 2 (`EStalePrice`). The theorem states both directions: if the VM returns,
+  the price is positive and fresh (`priceCheckedOK`); if it aborts, code 3 with `price = 0` or code 2 with a future
+  or stale timestamp. Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.7.0
 
 * `Spec/PerpsDefs.lean`: `pnlCore`/`pnlResult` moved here so the machine can model `Call pnl_of`.

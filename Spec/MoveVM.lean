@@ -43,6 +43,8 @@ inductive Ins where
   | ldConst128 (v : U128)
   | ldU128 (v : U128)
   | callPnl
+  | freezeRef
+  | callTsMs
   | castU128
   | castU64
   | div
@@ -64,6 +66,9 @@ inductive Operand where
   | bool (b : Bool)
   | obj
   | field (k : Nat)
+  | feedRef
+  | feedField (k : Nat)
+  | clockRef
   | uninit
   deriving Repr, DecidableEq, Inhabited
 
@@ -73,6 +78,10 @@ structure M where
   locals : List Operand
   stack : List Operand
   obj : List UInt64
+  /-- The `u64` fields of the `PriceFeed` reference the call reads (price, ts_ms, max_age_ms). -/
+  feed : List UInt64 := []
+  /-- The `Clock` the call reads (`clock::timestamp_ms`). -/
+  now : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 inductive Step where
@@ -139,7 +148,12 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | [] => .err (.moveAbort 0x20002)
       | _ :: t => .yield { m with stack := t, pc := m.pc + 1 }
-    | .immBorrowField k | .mutBorrowField k =>
+    | .immBorrowField k =>
+      match m.stack with
+      | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
+      | .feedRef :: t => .yield { m with stack := .feedField k :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20003)
+    | .mutBorrowField k =>
       match m.stack with
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
@@ -149,6 +163,22 @@ def step (code : List Ins) (m : M) : Step :=
         match m.obj[k]? with
         | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .feedField k :: t =>
+        match m.feed[k]? with
+        | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .freezeRef =>
+      -- `FreezeRef` only changes the static type of a reference: `&mut T` → `&T`, same value on the stack.
+      match m.stack with
+      | .obj :: _ => .yield { m with pc := m.pc + 1 }
+      | .feedRef :: _ => .yield { m with pc := m.pc + 1 }
+      | .clockRef :: _ => .yield { m with pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callTsMs =>
+      -- `Call clock::timestamp_ms(&Clock)`: pops the clock reference, pushes the timestamp it holds.
+      match m.stack with
+      | .clockRef :: t => .yield { m with stack := .u64 m.now :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .writeRef =>
       match m.stack with
