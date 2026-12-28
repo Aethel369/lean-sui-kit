@@ -50,6 +50,7 @@ inductive Ins where
   | tableContains
   | tableBorrow
   | immBorrowLoc (i : Nat)
+  | mutBorrowLoc (i : Nat)
   | callFundingOwed
   | balSplitField (k : Nat)
   | balValueField (k : Nat)
@@ -350,9 +351,13 @@ def step (code : List Ins) (m : M) : Step :=
         | some (.bal a) => .yield { m with stack := .u64 a :: t, pc := m.pc + 1 }
         | _ => .err (.moveAbort 0x2000b)
       | _ => .err (.moveAbort 0x20002)
+    | .mutBorrowLoc i =>
+      match m.locals[i]? with
+      | some (.bal _) => .yield { m with stack := .balLocRef i :: m.stack, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20003)
     | .balSplit =>
       match m.stack with
-      | .balLocRef i :: .u64 amt :: t =>
+      | .u64 amt :: .balLocRef i :: t =>
         match m.locals[i]? with
         | some (.bal a) =>
           if amt ≤ a then
@@ -362,11 +367,11 @@ def step (code : List Ins) (m : M) : Step :=
       | _ => .err (.moveAbort 0x20002)
     | .balJoin =>
       match m.stack with
-      | .balLocRef i :: .bal amt :: t =>
+      | .bal amt :: .balLocRef i :: t =>
         match m.locals[i]? with
         | some (.bal a) =>
           if a + amt < a then .err .arithmeticOverflow
-          else .yield { m with stack := t, locals := m.locals.set i (.bal (a + amt)), pc := m.pc + 1 }
+          else .yield { m with stack := .u64 (a + amt) :: t, locals := m.locals.set i (.bal (a + amt)), pc := m.pc + 1 }
         | _ => .err (.moveAbort 0x2000b)
       | _ => .err (.moveAbort 0x20002)
     | .coinFromBalance =>

@@ -919,5 +919,69 @@ theorem settleFee_exec (s : MarketState) (a : AccountState) (price : UInt64)
     rw [UInt64.toNat_sub_of_le s.vault a.collateral hcoll]
     exact Nat.sub_add_cancel hle
 
+/-- `settle_close` instructions 100–123: the `gain > 0` block — `balance::value(liquidity) ≥ gain` else abort 8
+(`EVaultInsolvent`), then `settle.join(liquidity.split(gain))`; falls to pc 124 in both the `gain = 0` skip and the
+join path. Dummy `ret`s at 0–99 keep the absolute jump targets of the bytecode. -/
+def settleGainProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 12, .ldU64 0, .gt, .brFalse 124,
+   .copyLoc 0, .immBorrowField 8, .balValueField 8, .copyLoc 12, .ge, .brFalse 111,
+   .branch 117,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 8, .abort 8,
+   .mutBorrowLoc 19, .copyLoc 0, .mutBorrowField 8, .copyLoc 12, .balSplitField 8, .balJoin, .pop,
+   .ret]
+
+def settleGainInit (s : MarketState) (gain settleAmt : UInt64) : M :=
+  { pc := 100,
+    locals := [.marketRef, .uninit, .uninit, .ctxRef, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .u64 gain, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .bal settleAmt],
+    stack := [], obj := [], mkt := s }
+
+set_option linter.unusedSimpArgs false in
+theorem settleGain_exec (s : MarketState) (gain settleAmt : UInt64)
+    (hno : ¬ (settleAmt + gain < settleAmt)) :
+    match exec settleGainProgram 25 (settleGainInit s gain settleAmt) with
+    | .ok m => m.pc = 124 ∧ m.stack = [] ∧
+        ((gain = 0 ∧ m.mkt = s ∧ m.locals[19]? = some (.bal settleAmt)) ∨
+         (0 < gain ∧ gain ≤ s.liquidity ∧ m.mkt.vault = s.vault ∧
+          m.mkt.liquidity = s.liquidity - gain ∧
+          m.locals[19]? = some (.bal (settleAmt + gain)) ∧
+          m.mkt.liquidity.toNat + gain.toNat = s.liquidity.toNat))
+    | .err e => 0 < gain ∧ s.liquidity < gain ∧ e = .moveAbort 8 := by
+  have hnoF : (settleAmt + gain < settleAmt) = False := eq_false hno
+  by_cases hg : gain = 0
+  · have hgf : decide ((0 : UInt64) < gain) = false := by rw [hg]; rfl
+    simp (config := { maxSteps := 4000000 }) only [exec, settleGainProgram, settleGainInit, step,
+      MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hgf, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      Bool.not_false, Nat.reduceAdd]
+    refine ⟨trivial, trivial, Or.inl ⟨?_, trivial, trivial⟩⟩
+    exact hg
+  · have hpos : (0 : UInt64) < gain := u64_pos_of_ne_zero hg
+    have hgb : decide ((0 : UInt64) < gain) = true := decide_eq_true hpos
+    by_cases hle : gain ≤ s.liquidity
+    · have hleb : decide (gain ≤ s.liquidity) = true := decide_eq_true hle
+      have hlen : gain.toNat ≤ s.liquidity.toNat := UInt64.le_iff_toNat_le.mp hle
+      have hleT : (gain ≤ s.liquidity) = True := eq_true hle
+      simp (config := { maxSteps := 4000000 }) only [exec, settleGainProgram, settleGainInit, step,
+        MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hgb, hleb, hleT, hnoF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+        Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      refine ⟨trivial, trivial, Or.inr ⟨hpos, trivial, trivial, trivial, trivial, ?_⟩⟩
+      rw [UInt64.toNat_sub_of_le s.liquidity gain hle]
+      exact Nat.sub_add_cancel hlen
+    · have hleb : decide (gain ≤ s.liquidity) = false := decide_eq_false_iff_not.mpr hle
+      have hgt : s.liquidity < gain := by
+        rw [UInt64.lt_iff_toNat_lt]; rw [UInt64.le_iff_toNat_le] at hle
+        exact Nat.lt_of_le_of_ne (Nat.le_of_not_le hle) (fun hEq => hle (Nat.le_of_eq hEq.symm))
+      simp (config := { maxSteps := 4000000 }) only [exec, settleGainProgram, settleGainInit, step,
+        MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hgb, hleb, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+        Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      exact ⟨hpos, hgt, trivial⟩
+
 end Spec
 

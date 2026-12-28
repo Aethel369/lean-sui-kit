@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.0
+
+* `Spec/Perps.lean`: `settleGainProgram` / `settleGain_exec` — `settle_close` instructions 100–123 (the `gain > 0`
+  block): `Gt` on `gain`, `balance::value(liquidity) ≥ gain` else abort 8 (`EVaultInsolvent`), then
+  `settle.join(liquidity.split(gain))` (`MutBorrowLoc 19`, `MutBorrowField liquidity`, `balSplitField 8`, `balJoin`,
+  `Pop`); falls to pc 124 in both the `gain = 0` skip and the join path. Postcondition: `pc = 124`, empty stack,
+  either `gain = 0` with the state untouched, or `0 < gain`, `gain ≤ liquidity`,
+  `liquidity' = liquidity - gain` with `liquidity'.toNat + gain.toNat = liquidity.toNat`, `vault` untouched and
+  `locals[19]? = some (.bal (settleAmt + gain))`; err case: `0 < gain`, `liquidity < gain`, code 8. Dummy `ret`s at
+  indices 0–99 preserve the bytecode's absolute jump targets. Axioms: `[propext, Classical.choice, Quot.sound]`.
+* Machine fixes found while transcribing the block: `Ins.mutBorrowLoc` (borrow a `Balance` local → `balLocRef`);
+  `balSplit` and `balJoin` take the amount on top of the stack and the reference below (`Call balance::split(&mut b,
+  amt)` / `balance::join(&mut b, src)`), and `balJoin` returns the new amount (`u64`) as the framework does.
+
 ## 0.13.0
 
 * `Spec/Perps.lean`: `settleFeeProgram` / `settleFee_exec` — `settle_close` instructions 79–99 (21 instructions):
