@@ -1222,5 +1222,35 @@ theorem settleCloseFinish_exec (s : MarketState) (a : AccountState) (gain settle
     Nat.reduceAdd]
   simp
 
-end Spec
+/-- `withdraw` instructions 0–14: the `amount > 0` guard (`Gt` on `amount` vs 0, `BrFalse 5`, `Branch 15`,
+`Abort 1`). Exit `pc = 15` when `0 < amount`. -/
+def withdrawGuardProgram : List Ins :=
+  [.copyLoc 2, .ldU64 0, .gt, .brFalse 5, .branch 15,
+   .moveLoc 0, .pop, .moveLoc 1, .pop, .moveLoc 4, .pop, .moveLoc 3, .pop, .ldU64 1, .abort 1,
+   .ret]
 
+def withdrawGuardInit (s : MarketState) (amount : UInt64) : M :=
+  { pc := 0,
+    locals := [.marketRef, .feedRef, .u64 amount, .clockRef, .ctxRef],
+    stack := [], obj := [], mkt := s }
+
+set_option linter.unusedSimpArgs false in
+theorem withdrawGuard_exec (s : MarketState) (amount : UInt64) :
+    match exec withdrawGuardProgram 20 (withdrawGuardInit s amount) with
+    | .ok m => decide ((0 : UInt64) < amount) = true ∧ m.pc = 15 ∧ m.stack = [] ∧ m.mkt = s
+    | .err e => decide ((0 : UInt64) < amount) = false ∧ e = .moveAbort 1 := by
+  cases hd : decide ((0 : UInt64) < amount) with
+  | true =>
+    simp (config := { maxSteps := 4000000 }) only [exec, withdrawGuardProgram, withdrawGuardInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp
+  | false =>
+    simp (config := { maxSteps := 4000000 }) only [exec, withdrawGuardProgram, withdrawGuardInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp
+
+end Spec

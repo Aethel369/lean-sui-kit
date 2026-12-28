@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.0
+
+* `Spec/Perps.lean`: `withdrawGuardProgram` / `withdrawGuard_exec` — `withdraw` instructions 0–14: the `amount > 0`
+  guard (`Gt` on `amount` vs 0, `BrFalse 5`, `Branch 15`, `Abort 1` with the four `MoveLoc`/`Pop` drops in the abort
+  path). Postcondition: `decide (0 < amount) = true` with `pc = 15`, empty stack and `mkt` unchanged, or
+  `decide (0 < amount) = false` with `e = .moveAbort 1`. Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.19.1
 
 * `bin/LskMain.lean` (`lskTool test`, now 20/20): five regression checks for the machine arms added for
