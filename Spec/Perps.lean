@@ -290,17 +290,6 @@ def fundingRateInit (long short fb : UInt64) : M :=
   { pc := 0, locals := [.u64 long, .u64 short, .u64 fb, .uninit, .uninit, .uninit, .uninit],
     stack := [], obj := [] }
 
-def fundingRateTotal (long short : UInt64) : U128 := U128.add (U128.ofU64 long) (U128.ofU64 short)
-
-def fundingRateSkew (long short : UInt64) : UInt64 := if short < long then long - short else short - long
-
-def fundingRateRatio (long short fb : UInt64) : UInt64 :=
-  (U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (fundingRateSkew long short)))
-    (fundingRateTotal long short)).toU64
-
-def fundingRateResult (long short fb : UInt64) : UInt64 :=
-  if fundingRateTotal long short = 0 then 0 else fundingRateRatio long short fb
-
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 6000000 in
 theorem fundingRate_exec (long short fb : UInt64) :
@@ -520,6 +509,174 @@ theorem priceChecked_exec (price ts maxAge now : UInt64) :
         decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true,
         Nat.reduceAdd]
       exact Or.inr ⟨hp, Or.inl hs, trivial⟩
+
+/-! ## Layer 2 (cont.): the `Market` reference — `accrue` (90 instructions) -/
+
+/-- `0 < b - a` from `a < b`, for `u64`: the `elapsed` subtraction of `accrue` never underflows in this branch. -/
+theorem u64_sub_pos {a b : UInt64} (h : a < b) : (0 : UInt64) < b - a := by
+  rw [UInt64.lt_iff_toNat_lt]
+  have hle : a ≤ b := UInt64.le_iff_toNat_le.mpr (Nat.le_of_lt (UInt64.lt_iff_toNat_lt.mp h))
+  rw [UInt64.toNat_sub_of_le b a hle]
+  exact Nat.sub_pos_of_lt (UInt64.lt_iff_toNat_lt.mp h)
+
+/-- `perps::market::accrue(market: &mut Market, price: u64, now: u64)`, 90 instructions: the `Market` field
+reads/writes through `ImmBorrowField`/`MutBorrowField` (`last_funding_ms` → 3, `long_size` → 0, `short_size` → 1,
+`funding_bps` → 2, `funding_long` → 4, `funding_short` → 5), `Call funding_rate_bps`, `Call funding_delta`, and the
+`u64`/`u128` `Add`s of the funding accumulators. -/
+def accrueProgram : List Ins :=
+  [.copyLoc 2, .copyLoc 0, .immBorrowField 3, .readRef, .gt, .brFalse 13,
+   .copyLoc 2, .copyLoc 0, .immBorrowField 3, .readRef, .sub, .stLoc 3, .branch 15,
+   .ldU64 0, .stLoc 3,
+   .moveLoc 3, .stLoc 5,
+   .copyLoc 5, .ldU64 0, .gt, .brFalse 87,
+   .copyLoc 0, .immBorrowField 0, .readRef, .castU128,
+   .copyLoc 0, .immBorrowField 1, .readRef, .castU128, .add,
+   .ldU128 0, .gt, .brFalse 82,
+   .copyLoc 0, .immBorrowField 0, .readRef,
+   .copyLoc 0, .immBorrowField 1, .readRef,
+   .copyLoc 0, .immBorrowField 2, .readRef,
+   .callFundingRate, .stLoc 6,
+   .moveLoc 1, .moveLoc 6, .moveLoc 5, .callFundingDelta, .stLoc 4,
+   .copyLoc 0, .immBorrowField 0, .readRef,
+   .copyLoc 0, .immBorrowField 1, .readRef, .gt, .brFalse 66,
+   .copyLoc 0, .immBorrowField 4, .readRef, .moveLoc 4, .add,
+   .copyLoc 0, .mutBorrowField 4, .writeRef, .branch 82,
+   .copyLoc 0, .immBorrowField 1, .readRef,
+   .copyLoc 0, .immBorrowField 0, .readRef, .gt, .brFalse 82,
+   .copyLoc 0, .immBorrowField 5, .readRef, .moveLoc 4, .add,
+   .copyLoc 0, .mutBorrowField 5, .writeRef,
+   .moveLoc 2, .moveLoc 0, .mutBorrowField 3, .writeRef, .branch 89,
+   .moveLoc 0, .pop,
+   .ret]
+
+def accrueInit (s : MarketState) (price now : UInt64) : M :=
+  { pc := 0, locals := [.marketRef, .u64 price, .u64 now, .uninit, .uninit, .uninit, .uninit],
+    stack := [], obj := [], mkt := s }
+
+def accrueElapsed (s : MarketState) (now : UInt64) : UInt64 :=
+  if s.lastFundingMs < now then now - s.lastFundingMs else 0
+
+def accrueTotal (s : MarketState) : U128 :=
+  U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)
+
+def accrueDelta (s : MarketState) (price now : UInt64) : U128 :=
+  fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (accrueElapsed s now)
+
+def accrueStep (s : MarketState) (price now : UInt64) : Except Err MarketState :=
+  if s.shortSize < s.longSize then
+    if U128.addOverflow s.fundingLong (accrueDelta s price now) then .error .arithmeticOverflow
+    else .ok { s with fundingLong := U128.add s.fundingLong (accrueDelta s price now), lastFundingMs := now }
+  else if s.longSize < s.shortSize then
+    if U128.addOverflow s.fundingShort (accrueDelta s price now) then .error .arithmeticOverflow
+    else .ok { s with fundingShort := U128.add s.fundingShort (accrueDelta s price now), lastFundingMs := now }
+  else .ok { s with lastFundingMs := now }
+
+/-- The state `accrue` leaves: nothing if no time passed, else the funding accumulator of the crowded side grows
+and `last_funding_ms` becomes `now` (an overflowing `u128` accumulator aborts as in the VM). -/
+def accrueModel (s : MarketState) (price now : UInt64) : Except Err MarketState :=
+  if 0 < accrueElapsed s now then
+    if 0 < accrueTotal s then accrueStep s price now
+    else .ok { s with lastFundingMs := now }
+  else .ok s
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 5000 in
+theorem accrue_exec (s : MarketState) (price now : UInt64) :
+    match accrueModel s price now with
+    | .ok s' => ∀ m, exec accrueProgram 90 (accrueInit s price now) = .ok m → m.mkt = s' ∧ m.pc = 89
+    | .error e => exec accrueProgram 90 (accrueInit s price now) = .err e := by
+  unfold accrueModel
+  by_cases hlt : s.lastFundingMs < now
+  · have hel : accrueElapsed s now = now - s.lastFundingMs := by
+      unfold accrueElapsed; rw [ite_eq_left hlt]
+    have hpos : 0 < accrueElapsed s now := by rw [hel]; exact u64_sub_pos hlt
+    have hltb : decide (s.lastFundingMs < now) = true := decide_eq_true hlt
+    have hpostb : decide ((0 : UInt64) < now - s.lastFundingMs) = true := decide_eq_true (u64_sub_pos hlt)
+    have hsubE : (now < s.lastFundingMs) = False :=
+      eq_false (fun hc => Nat.lt_asymm (UInt64.lt_iff_toNat_lt.mp hc) (UInt64.lt_iff_toNat_lt.mp hlt))
+    have hovT : U128.addOverflow (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize) = false :=
+      U128.addOverflow_ofU64 s.longSize s.shortSize
+    rw [ite_eq_left hpos]
+    by_cases htot : 0 < accrueTotal s
+    · have htot' : (0 : U128) < U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize) := by
+        unfold accrueTotal at htot; exact htot
+      have htotb : decide ((0 : U128) < U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)) = true :=
+        decide_eq_true htot'
+      rw [ite_eq_left htot]
+      unfold accrueStep accrueDelta
+      rw [hel]
+      by_cases hlo : s.shortSize < s.longSize
+      · have hlob : decide (s.shortSize < s.longSize) = true := decide_eq_true hlo
+        rw [ite_eq_left hlo]
+        cases hov : U128.addOverflow s.fundingLong
+            (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
+        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+          intro m hm
+          injection hm with hm'
+          subst hm'
+          exact ⟨rfl, rfl⟩
+        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+      · have hlob : decide (s.shortSize < s.longSize) = false := decide_eq_false_iff_not.mpr hlo
+        rw [ite_eq_right hlo]
+        by_cases hsh : s.longSize < s.shortSize
+        · have hshb : decide (s.longSize < s.shortSize) = true := decide_eq_true hsh
+          rw [ite_eq_left hsh]
+          cases hov : U128.addOverflow s.fundingShort
+              (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
+          · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+              List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+            intro m hm
+            injection hm with hm'
+            subst hm'
+            exact ⟨rfl, rfl⟩
+          · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+              List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+        · have hshb : decide (s.longSize < s.shortSize) = false := decide_eq_false_iff_not.mpr hsh
+          rw [ite_eq_right hsh]
+          simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+            hovT, htotb, hlob, hshb, decide_true, decide_false, Bool.not_true, Bool.not_false,
+            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+          intro m hm
+          injection hm with hm'
+          subst hm'
+          exact ⟨rfl, rfl⟩
+    · have htotb : decide ((0 : U128) < U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)) = false := by
+        apply decide_eq_false_iff_not.mpr
+        unfold accrueTotal at htot; exact htot
+      rw [ite_eq_right htot]
+      simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+        hovT, htotb, decide_true, decide_false, Bool.not_true, Bool.not_false,
+        Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+      intro m hm
+      injection hm with hm'
+      subst hm'
+      exact ⟨rfl, rfl⟩
+  · have hel0 : accrueElapsed s now = 0 := by
+      unfold accrueElapsed; rw [ite_eq_right hlt]
+    have hnpos : ¬ (0 < accrueElapsed s now) := by
+      rw [hel0]; intro h; exact Nat.lt_irrefl 0 (UInt64.lt_iff_toNat_lt.mp h)
+    have hltb : decide (s.lastFundingMs < now) = false := decide_eq_false_iff_not.mpr hlt
+    rw [ite_eq_right hnpos]
+    simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, decide_true, decide_false,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+    intro m hm
+    injection hm with hm'
+    subst hm'
+    exact ⟨rfl, rfl⟩
 
 end Spec
 

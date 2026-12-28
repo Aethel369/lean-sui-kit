@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0
+
+* **Layer 2 (cont.) — the `Market` reference**: `Spec/MoveVM` gains `MarketState` (the `Market` fields `accrue` touches:
+  `longSize`, `shortSize`, `fundingBps`, `lastFundingMs` (`u64`), `fundingLong`, `fundingShort` (`u128`), indexed 0–5),
+  operands `marketRef` / `marketField k`, state field `mkt : MarketState := {}`, `MarketState.read` / `.write` for
+  `readRef` / `writeRef` through a `Market` field reference (`immBorrowField` and `mutBorrowField` on `marketRef`),
+  and the two framework/local calls of the module as instructions: `callFundingRate` (`Call funding_rate_bps`,
+  `fundingRateResult`) and `callFundingDelta` (`Call funding_delta`, `fundingDeltaResult`).
+* `Spec/PerpsDefs.lean`: `fundingRateTotal/Skew/Ratio/Result` and `fundingDeltaResult` moved there (the machine needs
+  them for the call arms).
+* `Spec/Perps.lean`: `accrueProgram` / `accrue_exec` — the 90 instructions of `perps::market::accrue` for every
+  `MarketState`, `price` and `now`: the `elapsed` branch with `u64` `Gt`/`Sub`, the `u128` total and its `Gt`, the two
+  calls (`funding_rate_bps`, `funding_delta`), the crowded-side `u64` skew tests, the `u128` `Add` of `funding_long`
+  or `funding_short` (overflowing abort = `arithmeticOverflow`), and `last_funding_ms := now` through
+  `MutBorrowField` + `WriteRef`. `accrueModel`/`accrueStep` are the model. Axioms: `[propext, Classical.choice,
+  Quot.sound]`. Note the simp config: `simp (config := { maxSteps := 4000000 }) only [...]` for programs this long
+  (there is no global `maxSteps` option), and `MarketState.read`/`.write` must be in the simp list so `s.read k`
+  reduces.
+
 ## 0.8.0
 
 * **Layer 2** (references, `FreezeRef`, the clock): `Spec/MoveVM` gains the operands `feedRef`, `feedField k`,

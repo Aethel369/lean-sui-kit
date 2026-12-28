@@ -19,4 +19,22 @@ def pnlResult (size entry mark : UInt64) (isLong : Bool) : UInt64 :=
   | true => if mark ≤ entry ∨ size = 0 then 0 else pnlCore size (mark - entry)
   | false => if entry ≤ mark ∨ size = 0 then 0 else pnlCore size (entry - mark)
 
+/-- `funding_rate_bps`: `funding_bps * |long - short| / (long + short)`, 0 when both sides are 0. -/
+def fundingRateTotal (long short : UInt64) : U128 := U128.add (U128.ofU64 long) (U128.ofU64 short)
+
+def fundingRateSkew (long short : UInt64) : UInt64 := if short < long then long - short else short - long
+
+def fundingRateRatio (long short fb : UInt64) : UInt64 :=
+  (U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (fundingRateSkew long short)))
+    (fundingRateTotal long short)).toU64
+
+def fundingRateResult (long short fb : UInt64) : UInt64 :=
+  if fundingRateTotal long short = 0 then 0 else fundingRateRatio long short fb
+
+
+/-- `funding_delta(price, rate_bps, elapsed) : u128`: `price * rate * elapsed / (10000 * 3600000)`. -/
+def fundingDeltaResult (price rate elapsed : UInt64) : U128 :=
+  U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+    (U128.mul (U128.ofNat 10000) (U128.ofNat 3600000))
+
 end Spec

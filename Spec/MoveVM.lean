@@ -45,6 +45,8 @@ inductive Ins where
   | callPnl
   | freezeRef
   | callTsMs
+  | callFundingRate
+  | callFundingDelta
   | castU128
   | castU64
   | div
@@ -69,8 +71,42 @@ inductive Operand where
   | feedRef
   | feedField (k : Nat)
   | clockRef
+  | marketRef
+  | marketField (k : Nat)
   | uninit
   deriving Repr, DecidableEq, Inhabited
+
+/-- The `Market` fields `accrue` reads and writes, in the order the `Spec` programs index them:
+0 `long_size`, 1 `short_size`, 2 `funding_bps`, 3 `last_funding_ms` (`u64`), 4 `funding_long`, 5 `funding_short`
+(`u128`). These are the fields of `Market` whose type is a single `u64`/`u128` token, in declaration order. -/
+structure MarketState where
+  longSize : UInt64 := 0
+  shortSize : UInt64 := 0
+  fundingBps : UInt64 := 0
+  lastFundingMs : UInt64 := 0
+  fundingLong : U128 := 0
+  fundingShort : U128 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Read a `Market` field through a reference (`readRef`). -/
+def MarketState.read (s : MarketState) : Nat → Option Operand
+  | 0 => some (.u64 s.longSize)
+  | 1 => some (.u64 s.shortSize)
+  | 2 => some (.u64 s.fundingBps)
+  | 3 => some (.u64 s.lastFundingMs)
+  | 4 => some (.u128 s.fundingLong)
+  | 5 => some (.u128 s.fundingShort)
+  | _ => none
+
+/-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
+def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
+  | 0, .u64 x => some { s with longSize := x }
+  | 1, .u64 x => some { s with shortSize := x }
+  | 2, .u64 x => some { s with fundingBps := x }
+  | 3, .u64 x => some { s with lastFundingMs := x }
+  | 4, .u128 x => some { s with fundingLong := x }
+  | 5, .u128 x => some { s with fundingShort := x }
+  | _, _ => none
 
 /-- The fields of the object the call mutates: its `u64` fields, in declaration order. -/
 structure M where
@@ -82,6 +118,8 @@ structure M where
   feed : List UInt64 := []
   /-- The `Clock` the call reads (`clock::timestamp_ms`). -/
   now : UInt64 := 0
+  /-- The `Market` behind the `&mut Market` reference. -/
+  mkt : MarketState := {}
   deriving Repr, DecidableEq, Inhabited
 
 inductive Step where
@@ -152,10 +190,12 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
       | .feedRef :: t => .yield { m with stack := .feedField k :: t, pc := m.pc + 1 }
+      | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .mutBorrowField k =>
       match m.stack with
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
+      | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .readRef =>
       match m.stack with
@@ -167,6 +207,10 @@ def step (code : List Ins) (m : M) : Step :=
         match m.feed[k]? with
         | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .marketField k :: t =>
+        match m.mkt.read k with
+        | some v => .yield { m with stack := v :: t, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
       | _ => .err (.moveAbort 0x20002)
     | .freezeRef =>
       -- `FreezeRef` only changes the static type of a reference: `&mut T` → `&T`, same value on the stack.
@@ -174,6 +218,16 @@ def step (code : List Ins) (m : M) : Step :=
       | .obj :: _ => .yield { m with pc := m.pc + 1 }
       | .feedRef :: _ => .yield { m with pc := m.pc + 1 }
       | .clockRef :: _ => .yield { m with pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callFundingRate =>
+      match m.stack with
+      | .u64 fb :: .u64 short :: .u64 long :: t =>
+        .yield { m with stack := .u64 (fundingRateResult long short fb) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callFundingDelta =>
+      match m.stack with
+      | .u64 elapsed :: .u64 rate :: .u64 price :: t =>
+        .yield { m with stack := .u128 (fundingDeltaResult price rate elapsed) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .callTsMs =>
       -- `Call clock::timestamp_ms(&Clock)`: pops the clock reference, pushes the timestamp it holds.
@@ -185,6 +239,10 @@ def step (code : List Ins) (m : M) : Step :=
       | .field k :: .u64 v :: t =>
         match m.obj[k]? with
         | some _ => .yield { m with stack := t, obj := m.obj.set k v, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
+      | .marketField k :: v :: t =>
+        match m.mkt.write k v with
+        | some s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
       | _ => .err (.moveAbort 0x20002)
     | .add =>
