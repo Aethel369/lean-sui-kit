@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.23.0
+
+* `Spec/Perps.lean`: `withdrawLedgerProgram` / `withdrawLedger_exec` — `withdraw` instructions 40–97:
+  `table::borrow` + `ReadRef` of the caller's `Account` (local 15), `funding_long`/`funding_short` into locals 11/16,
+  `is_long` branch picking `acc_now` (local 8), `owed = funding_owed_of(size, acc_now, funding_entry)` (local 13),
+  the `owed < collateral` guard (`Abort 6` otherwise), `free = collateral - owed` (local 9) and the `amount ≤ free`
+  test. Models `withdrawAccNow`, `withdrawOwed`, `withdrawFree`. Postcondition: with `withdrawOwed s a < a.collateral`,
+  `mkt` and `acct` unchanged, `locals[15]? = some .acctVal`, locals 11/16 the funding accumulators,
+  `locals[9]? = some (.u64 (withdrawFree s a))`, locals 8/13 consumed, and either
+  `decide (amount ≤ withdrawFree s a) = true` with `pc = 104` or `= false` with `pc = 98`. Axioms:
+  `[propext, Classical.choice, Quot.sound]`; `lake build` 0 warnings (replaced deprecated `if_neg`/`if_pos` by
+  `ite_eq_right`/`ite_eq_left` in the `simp only` lists).
+
 ## 0.22.0
 
 * Removed the `callAccrue`-as-identity limitation of 0.21.0: `Ins.callAccrue` now applies the real

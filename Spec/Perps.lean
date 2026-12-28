@@ -1269,4 +1269,147 @@ theorem withdrawGate_exec (s s' : MarketState) (present : Bool) (p ts ma now : U
       decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
     simp (config := { maxSteps := 4000000 })
 
+/-- The cumulative funding accumulator `withdraw` picks for the account (local 11 or 16). -/
+def withdrawAccNow (s : MarketState) (a : AccountState) : U128 :=
+  if a.isLong then s.fundingLong else s.fundingShort
+
+/-- `funding_owed_of(size, acc_now, funding_entry)` as `withdraw` computes it. -/
+def withdrawOwed (s : MarketState) (a : AccountState) : UInt64 :=
+  fundingOwedResult a.size (withdrawAccNow s a) a.fundingEntry
+
+/-- `collateral - owed`: the free collateral `withdraw` checks the amount against. -/
+def withdrawFree (s : MarketState) (a : AccountState) : UInt64 :=
+  a.collateral - withdrawOwed s a
+
+/-- `withdraw` instructions 40–97: `table::borrow` + `ReadRef` of the caller's `Account` (local 15), the funding
+accumulators (locals 11/16), `acc_now` (local 8), `owed = funding_owed_of` (local 13), the `collateral < owed`
+guard (`Abort 6` otherwise), `free = collateral - owed` (local 9) and the `amount ≤ free` test. Exits:
+`pc = 104` when `amount ≤ free`, `pc = 98` otherwise. -/
+def withdrawLedgerProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 0, .immBorrowField 6, .copyLoc 17, .tableBorrow, .readRef, .stLoc 15,
+   .copyLoc 0, .immBorrowField 4, .readRef, .stLoc 11,
+   .copyLoc 0, .immBorrowField 5, .readRef, .stLoc 16,
+   .immBorrowLoc 15, .immBorrowField 1, .readRef, .brFalse 61,
+   .copyLoc 11, .stLoc 5, .branch 63,
+   .copyLoc 16, .stLoc 5,
+   .moveLoc 5, .stLoc 8,
+   .immBorrowLoc 15, .immBorrowField 0, .readRef,
+   .moveLoc 8, .immBorrowLoc 15, .immBorrowField 3, .readRef, .callFundingOwed, .stLoc 13,
+   .copyLoc 13, .immBorrowLoc 15, .immBorrowField 4, .readRef, .lt, .brFalse 81, .branch 87,
+   .moveLoc 0, .pop, .moveLoc 4, .pop, .ldU64 6, .abort 6,
+   .immBorrowLoc 15, .immBorrowField 4, .readRef, .moveLoc 13, .sub, .stLoc 9,
+   .copyLoc 2, .copyLoc 9, .le, .brFalse 98, .branch 104,
+   .ret, .ret, .ret, .ret, .ret, .ret, .ret]
+
+def withdrawLedgerInit (s : MarketState) (a : AccountState) (amount : UInt64) : M :=
+  { pc := 40,
+    locals := [.marketRef, .uninit, .u64 amount, .uninit, .ctxRef, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .addr],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt64)
+    (hgt : withdrawOwed s a < a.collateral) :
+    match exec withdrawLedgerProgram 70 (withdrawLedgerInit s a amount) with
+    | .ok m => m.stack = [] ∧ m.mkt = s ∧ m.acct = a ∧
+        m.locals[2]? = some (.u64 amount) ∧ m.locals[15]? = some .acctVal ∧
+        m.locals[11]? = some (.u128 s.fundingLong) ∧ m.locals[16]? = some (.u128 s.fundingShort) ∧
+        m.locals[9]? = some (.u64 (withdrawFree s a)) ∧
+        m.locals[13]? = some .uninit ∧ m.locals[8]? = some .uninit ∧ m.locals[17]? = some .addr ∧
+        ((decide (amount ≤ withdrawFree s a) = true ∧ m.pc = 104) ∨
+         (decide (amount ≤ withdrawFree s a) = false ∧ m.pc = 98))
+    | .err _ => False := by
+  unfold withdrawOwed withdrawAccNow at hgt
+  cases ha : a.isLong with
+  | true =>
+    have hg : fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral := by simpa [ha] using hgt
+    have hgd : decide (fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral) = true :=
+      decide_eq_true hg
+    have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingLong a.fundingEntry) := by
+      intro h
+      rw [UInt64.lt_iff_toNat_lt] at h
+      rw [UInt64.lt_iff_toNat_lt] at hg
+      omega
+    have hcn : ¬ (a.collateral ≤ fundingOwedResult a.size s.fundingLong a.fundingEntry) := by
+      intro h
+      have h1 := UInt64.le_iff_toNat_le.mp h
+      rw [UInt64.lt_iff_toNat_lt] at hg
+      omega
+    cases hd : decide (amount ≤ withdrawFree s a) with
+    | true =>
+      have hdl : decide (amount ≤ a.collateral - fundingOwedResult a.size s.fundingLong a.fundingEntry) = true := by
+        simpa [withdrawFree, withdrawOwed, withdrawAccNow, ha] using hd
+      have hneg : ¬ (a.collateral - fundingOwedResult a.size s.fundingLong a.fundingEntry < amount) := by
+        intro h
+        have h2 := decide_eq_true_eq.mp hdl
+        rw [UInt64.lt_iff_toNat_lt] at h
+        rw [UInt64.le_iff_toNat_le] at h2
+        omega
+      simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+        MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        ha, hd, hdl, hgd, hgt, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+    | false =>
+      have hdl : decide (amount ≤ a.collateral - fundingOwedResult a.size s.fundingLong a.fundingEntry) = false := by
+        simpa [withdrawFree, withdrawOwed, withdrawAccNow, ha] using hd
+      have hpos : a.collateral - fundingOwedResult a.size s.fundingLong a.fundingEntry < amount := by
+        have h2 := decide_eq_false_iff_not.mp hdl
+        rw [UInt64.le_iff_toNat_le] at h2
+        rw [UInt64.lt_iff_toNat_lt]
+        omega
+      simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+        MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        ha, hd, hdl, hgd, hgt, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+  | false =>
+    have hg : fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral := by simpa [ha] using hgt
+    have hgd : decide (fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral) = true :=
+      decide_eq_true hg
+    have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingShort a.fundingEntry) := by
+      intro h
+      rw [UInt64.lt_iff_toNat_lt] at h
+      rw [UInt64.lt_iff_toNat_lt] at hg
+      omega
+    have hcn : ¬ (a.collateral ≤ fundingOwedResult a.size s.fundingShort a.fundingEntry) := by
+      intro h
+      have h1 := UInt64.le_iff_toNat_le.mp h
+      rw [UInt64.lt_iff_toNat_lt] at hg
+      omega
+    cases hd : decide (amount ≤ withdrawFree s a) with
+    | true =>
+      have hdl : decide (amount ≤ a.collateral - fundingOwedResult a.size s.fundingShort a.fundingEntry) = true := by
+        simpa [withdrawFree, withdrawOwed, withdrawAccNow, ha] using hd
+      have hneg : ¬ (a.collateral - fundingOwedResult a.size s.fundingShort a.fundingEntry < amount) := by
+        intro h
+        have h2 := decide_eq_true_eq.mp hdl
+        rw [UInt64.lt_iff_toNat_lt] at h
+        rw [UInt64.le_iff_toNat_le] at h2
+        omega
+      simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+        MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        ha, hd, hdl, hgd, hgt, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+    | false =>
+      have hdl : decide (amount ≤ a.collateral - fundingOwedResult a.size s.fundingShort a.fundingEntry) = false := by
+        simpa [withdrawFree, withdrawOwed, withdrawAccNow, ha] using hd
+      have hpos : a.collateral - fundingOwedResult a.size s.fundingShort a.fundingEntry < amount := by
+        have h2 := decide_eq_false_iff_not.mp hdl
+        rw [UInt64.le_iff_toNat_le] at h2
+        rw [UInt64.lt_iff_toNat_lt]
+        omega
+      simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+        MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        ha, hd, hdl, hgd, hgt, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+
 end Spec
