@@ -60,6 +60,7 @@ inductive Ins where
   | coinFromBalance
   | objectIdMarket
   | emitClosed
+  | callNotional
   | castU128
   | castU64
   | div
@@ -110,6 +111,8 @@ structure MarketState where
   /-- The `SUI` balance of `Market.vault` (field 7) and `Market.liquidity` (field 8); `Market.accounts` is field 6. -/
   vault : UInt64 := 0
   liquidity : UInt64 := 0
+  /-- `Market.open_fee_bps` (field 9). -/
+  openFeeBps : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/
@@ -134,6 +137,7 @@ def MarketState.read (s : MarketState) : Nat → Option Operand
   | 5 => some (.u128 s.fundingShort)
   | 7 => some (.bal s.vault)
   | 8 => some (.bal s.liquidity)
+  | 9 => some (.u64 s.openFeeBps)
   | _ => none
 
 /-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
@@ -146,6 +150,7 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 5, .u128 x => some { s with fundingShort := x }
   | 7, .bal x => some { s with vault := x }
   | 8, .bal x => some { s with liquidity := x }
+  | 9, .u64 x => some { s with openFeeBps := x }
   | _, _ => none
 
 /-- The fields of the `Account` a `settle_close` works on, in the order the `Spec` programs index them:
@@ -371,6 +376,11 @@ def step (code : List Ins) (m : M) : Step :=
     | .objectIdMarket =>
       match m.stack with
       | .marketRef :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callNotional =>
+      match m.stack with
+      | .u64 price :: .u64 size :: t =>
+        .yield { m with stack := .u128 (notionalResult size price) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .emitClosed =>
       -- `event::emit<Closed>(&Closed)`: the event value is dropped from the stack (emission is an effect).

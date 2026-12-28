@@ -19,6 +19,8 @@ division is checked to be by a non-zero constant (`U128.ofNat 1000000`, `10000 *
 namespace Spec
 open Kit
 
+set_option maxHeartbeats 4000000
+
 theorem notional_exec (size price : UInt64)
     (hov : size ≠ 0 →
       U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 price)) (U128.ofU64 size) = U128.ofU64 price) :
@@ -833,6 +835,89 @@ theorem joinVault_conserves (s : MarketState) (amt : UInt64)
   injection hm with hm'
   subst hm'
   exact ⟨rfl, rfl, rfl⟩
+
+/-- `settle_close` instructions 79–99: `notional_of(size, price)`, the fee `notional * open_fee_bps / 10000` as
+`u64` (local 10), then `settle = market.vault.split(rec.collateral)` (local 19, a `Balance<SUI>`). Prefix 0–78;
+entry pc 79, exit pc 100 (a `ret` sentinel). -/
+def settleFeeProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableContains, .brFalse 6, .branch 12,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 5, .abort 5,
+   .copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableBorrow, .readRef, .stLoc 18,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef, .ldU64 0, .gt, .brFalse 25,
+   .branch 31,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 13, .abort 13,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef, .brFalse 40,
+   .copyLoc 0, .immBorrowField 4, .readRef, .stLoc 4, .branch 44,
+   .copyLoc 0, .immBorrowField 5, .readRef, .stLoc 4,
+   .moveLoc 4, .stLoc 8,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .moveLoc 8,
+   .immBorrowLoc 18, .immBorrowField 3, .readRef,
+   .callFundingOwed, .stLoc 15,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .immBorrowLoc 18, .immBorrowField 2, .readRef,
+   .copyLoc 2,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef,
+   .callPnl, .stLoc 12,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .copyLoc 2,
+   .immBorrowLoc 18, .immBorrowField 2, .readRef,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef,
+   .callPnl, .stLoc 13,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef, .moveLoc 2, .callNotional,
+   .copyLoc 0, .immBorrowField 9, .readRef, .castU128, .mul, .ldConst128 (U128.ofNat 10000), .div,
+   .castU64, .stLoc 10,
+   .copyLoc 0, .mutBorrowField 7, .immBorrowLoc 18, .immBorrowField 4, .readRef, .balSplitField 7, .stLoc 19,
+   .ret]
+
+def settleFeeInit (s : MarketState) (a : AccountState) (price : UInt64) : M :=
+  { pc := 79,
+    locals := [.marketRef, .addr, .u64 price, .ctxRef, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .acctVal, .uninit],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem settleFee_exec (s : MarketState) (a : AccountState) (price : UInt64)
+    (hcoll : a.collateral ≤ s.vault)
+    (hmul : notionalResult a.size price ≠ 0 →
+      U128.div (U128.mul (notionalResult a.size price) (U128.ofU64 s.openFeeBps))
+        (notionalResult a.size price) = U128.ofU64 s.openFeeBps) :
+    match exec settleFeeProgram 25 (settleFeeInit s a price) with
+    | .ok m => m.pc = 100 ∧ m.stack = [] ∧
+        m.locals[10]? = some (.u64 (U128.div
+          (U128.mul (notionalResult a.size price) (U128.ofU64 s.openFeeBps))
+          (U128.ofNat 10000)).toU64) ∧
+        m.locals[19]? = some (.bal a.collateral) ∧
+        m.mkt.vault = s.vault - a.collateral ∧
+        m.mkt.vault.toNat + a.collateral.toNat = s.vault.toNat
+    | .err _ => False := by
+  have hT : (a.collateral ≤ s.vault) = True := eq_true hcoll
+  have h10 : U128.ofNat 10000 ≠ 0 := U128.ofNat_ne_zero (n := 10000) (by decide)
+  have h10F : (U128.ofNat 10000 = 0) = False := eq_false h10
+  have hle : a.collateral.toNat ≤ s.vault.toNat := UInt64.le_iff_toNat_le.mp hcoll
+  by_cases hN : notionalResult a.size price = 0
+  · have hNF : (notionalResult a.size price = 0) = True := eq_true hN
+    simp (config := { maxSteps := 4000000 }) only [exec, settleFeeProgram, settleFeeInit, step,
+      MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hT, h10F, hNF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      Bool.not_false, U128.zero_mul, Nat.reduceAdd]
+    refine ⟨trivial, trivial, ?_, trivial, trivial, ?_⟩
+    · rw [hN, U128.zero_mul]
+    · rw [UInt64.toNat_sub_of_le s.vault a.collateral hcoll]
+      exact Nat.sub_add_cancel hle
+  · have hNf : (notionalResult a.size price = 0) = False := eq_false hN
+    have hM : (U128.div (U128.mul (notionalResult a.size price) (U128.ofU64 s.openFeeBps))
+        (notionalResult a.size price) = U128.ofU64 s.openFeeBps) = True := eq_true (hmul hN)
+    simp (config := { maxSteps := 4000000 }) only [exec, settleFeeProgram, settleFeeInit, step,
+      MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hT, h10F, hNf, hM, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp
+    rw [UInt64.toNat_sub_of_le s.vault a.collateral hcoll]
+    exact Nat.sub_add_cancel hle
 
 end Spec
 

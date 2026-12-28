@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0
+
+* `Spec/Perps.lean`: `settleFeeProgram` / `settleFee_exec` — `settle_close` instructions 79–99 (21 instructions):
+  `notional_of(size, price)` (`Ins.callNotional`, `notionalResult` in `Spec/PerpsDefs.lean`), the fee
+  `notional * open_fee_bps / 10000` in `u128` cast to `u64` (local 10), `MutBorrowField Market.vault` +
+  `Account.collateral`, `balance::split` (`balSplitField 7`) into `settle` (local 19). Conditional on the two facts the
+  VM can really abort on: the `u128` mul check `div (mul N bps) N = bps` and `collateral ≤ vault`; the postcondition
+  gives `pc = 100`, empty stack, `locals[10]?` = fee, `locals[19]? = some (.bal collateral)`, `vault' = vault -
+  collateral` and `vault'.toNat + collateral.toNat = vault.toNat`. Machine additions: `Ins.callNotional`,
+  `MarketState.openFeeBps` (field 9) with `read`/`write`. File-level `set_option maxHeartbeats 4000000` (with the
+  extra `step` arms the older proofs timed out at `whnf`).
+* Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.12.0
 
 * **`Balance<SUI>` / `Coin<SUI>` model with conservation** for the rest of `settle_close`: `MarketState` gains

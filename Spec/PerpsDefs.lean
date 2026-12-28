@@ -48,4 +48,8 @@ def fundingOwedResult (size : UInt64) (acc entry : U128) : UInt64 :=
   else (fundingOwedCore size acc entry).toU64
 
 
+/-- `notional_of(size, price) : u128`: `size * price / 1000000`. -/
+def notionalResult (size price : UInt64) : U128 :=
+  U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 price)) (U128.ofNat 1000000)
+
 end Spec
