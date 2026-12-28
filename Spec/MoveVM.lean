@@ -65,6 +65,8 @@ inductive Ins where
   | objectIdMarket
   | emitClosed
   | packClosed
+  | packWithdrawn
+  | coinTake
   | callNotional
   | castU128
   | castU64
@@ -355,6 +357,24 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .ctxRef :: .bal amt :: t => .yield { m with stack := .coin amt :: t, pc := m.pc + 1 }
       | .bal amt :: t => .yield { m with stack := .coin amt :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packWithdrawn =>
+      -- `Pack[9](Withdrawn)`: the event value from `id, who, amount` as an opaque token.
+      match m.stack with
+      | .u64 _ :: .addr :: .addr :: t => .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .coinTake =>
+      -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.vault` (field 7).
+      match m.stack with
+      | .ctxRef :: .u64 amt :: .marketField 7 :: t =>
+        match m.mkt.balOf 7 with
+        | some v =>
+          if decide (amt ≤ v) then
+            match m.mkt.setBal 7 (v - amt) with
+            | some s' => .yield { m with stack := .coin amt :: t, mkt := s', pc := m.pc + 1 }
+            | none => .err (.moveAbort 0x2000b)
+          else .err (.moveAbort 0x2000b)
+        | none => .err (.moveAbort 0x2000b)
       | _ => .err (.moveAbort 0x20002)
     | .packClosed =>
       -- `Pack[11](Closed)`: builds the event value from `id, who, size, gain, payout` as an opaque token.

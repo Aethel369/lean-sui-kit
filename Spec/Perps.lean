@@ -1412,4 +1412,59 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
         ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
 
+/-- `withdraw` instructions 135–171: `table::borrow_mut` of the caller's `Account` (local 7), `collateral := kept`,
+`funding_entry := long_acc/short_acc` by the `is_long` branch, `coin::take` from `Market.vault` into `out` (local 12),
+`object::id<Market>`, `who`, `amount`, `Pack[9](Withdrawn)` + `event::emit<Withdrawn>`, and the return of the
+`Coin<SUI>`. End at 171 (`Ret`). -/
+def withdrawPayProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 0, .mutBorrowField 6, .copyLoc 17, .tableBorrow, .stLoc 7,
+   .moveLoc 10, .copyLoc 7, .mutBorrowField 4, .writeRef,
+   .immBorrowLoc 15, .immBorrowField 1, .readRef, .brFalse 151,
+   .moveLoc 11, .stLoc 6, .branch 153,
+   .moveLoc 16, .stLoc 6,
+   .moveLoc 6, .moveLoc 7, .mutBorrowField 3, .writeRef,
+   .copyLoc 0, .mutBorrowField 7, .copyLoc 2, .moveLoc 4, .coinTake, .stLoc 12,
+   .moveLoc 0, .freezeRef, .objectIdMarket,
+   .moveLoc 17, .moveLoc 2, .packWithdrawn, .emitClosed,
+   .moveLoc 12, .ret]
+
+def withdrawPayInit (s : MarketState) (a : AccountState) (kept : UInt64) (longAcc shortAcc : U128)
+    (amount : UInt64) : M :=
+  { pc := 135,
+    locals := [.marketRef, .uninit, .u64 amount, .uninit, .ctxRef, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .u64 kept, .u128 longAcc, .uninit, .uninit, .uninit, .acctVal, .u128 shortAcc, .addr],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem withdrawPay_exec (s : MarketState) (a : AccountState) (kept : UInt64) (longAcc shortAcc : U128)
+    (amount : UInt64) (hv : amount ≤ s.vault) :
+    match exec withdrawPayProgram 60 (withdrawPayInit s a kept longAcc shortAcc amount) with
+    | .ok m => m.pc = 171 ∧ m.stack = [.coin amount] ∧
+        m.mkt = { s with vault := s.vault - amount } ∧
+        m.acct = { a with collateral := kept, fundingEntry := if a.isLong then longAcc else shortAcc } ∧
+        m.locals[12]? = some .uninit ∧ m.locals[2]? = some .uninit ∧ m.locals[15]? = some .acctVal ∧
+        m.locals[17]? = some .uninit ∧ m.locals[0]? = some .uninit ∧ m.locals[7]? = some .uninit ∧
+        m.locals[6]? = some .uninit ∧ m.locals[10]? = some .uninit ∧ m.locals[4]? = some .uninit
+    | .err _ => False := by
+  have hvT : decide (amount ≤ s.vault) = true := decide_eq_true hv
+  cases ha : a.isLong with
+  | true =>
+    simp (config := { maxSteps := 6000000 }) only [exec, withdrawPayProgram, withdrawPayInit, step,
+      MarketState.read, MarketState.write, MarketState.balOf, MarketState.setBal,
+      AccountState.read, AccountState.write,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hvT, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp (config := { maxSteps := 4000000 })
+  | false =>
+    simp (config := { maxSteps := 6000000 }) only [exec, withdrawPayProgram, withdrawPayInit, step,
+      MarketState.read, MarketState.write, MarketState.balOf, MarketState.setBal,
+      AccountState.read, AccountState.write,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hvT, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp (config := { maxSteps := 4000000 })
+
 end Spec

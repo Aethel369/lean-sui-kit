@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.24.0
+
+* `Spec/Perps.lean`: `withdrawPayProgram` / `withdrawPay_exec` — `withdraw` instructions 135–171:
+  `table::borrow_mut` of the caller's `Account` (local 7), `collateral := kept`, `funding_entry := long_acc/short_acc`
+  by the `is_long` branch, `coin::take` from `Market.vault` into `out` (local 12), `object::id<Market>`, `who`,
+  `amount`, `Pack[9](Withdrawn)` + `event::emit<Withdrawn>`, `MoveLoc 12; Ret`. Postcondition (with `amount ≤ s.vault`):
+  `pc = 171`, stack `[.coin amount]`, `mkt = { s with vault := s.vault - amount }`,
+  `acct = { a with collateral := kept, fundingEntry := if a.isLong then longAcc else shortAcc }`, locals 0/2/4/6/7/10/12/17
+  consumed. Axioms: `[propext, Classical.choice, Quot.sound]`; 0 warnings.
+* Machine: `Ins.coinTake` (`coin::take` on field 7, `decide (amt ≤ vault)` guard, subtracts from `vault` and pushes
+  `.coin amt`), `Ins.packWithdrawn` (`.u64 :: .addr :: .addr` → `.event`).
+
 ## 0.23.0
 
 * `Spec/Perps.lean`: `withdrawLedgerProgram` / `withdrawLedger_exec` — `withdraw` instructions 40–97:
