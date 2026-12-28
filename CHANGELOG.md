@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.21.0
+
+* `Spec/Perps.lean`: `withdrawGateProgram` / `withdrawGate_exec` — `withdraw` instructions 15–39: `price_checked`
+  (local 14), `accrue` (local 0, price, clock timestamp), `tx_context::sender` (`FreezeRef` + sender → local 17),
+  `table::contains` and the no-account `Abort 5` with its two drops; exit `pc = 40`. Postcondition: with a fresh feed
+  (`p ≠ 0`, `ts ≤ now`, `now - ts ≤ maxAge`) and `acctPresent = true`, `pc = 40`, empty stack, `locals[14]? = some (.u64 p)`,
+  `locals[17]? = some .addr`, `mkt` unchanged; `acctPresent = false` gives `.moveAbort 5`. Axioms:
+  `[propext, Classical.choice, Quot.sound]`.
+* Machine: `Ins.callPriceChecked` (feed price, aborts 3/2 on zero/stale like `price_checked`), `Ins.callAccrue`
+  (identity on `mkt` in this frame — limitation), `Ins.callSender` (`.ctxRef` → `.addr`), `FreezeRef` on `.ctxRef`.
+
 ## 0.20.0
 
 * `Spec/Perps.lean`: `withdrawGuardProgram` / `withdrawGuard_exec` — `withdraw` instructions 0–14: the `amount > 0`

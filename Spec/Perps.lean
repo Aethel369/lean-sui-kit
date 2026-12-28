@@ -1253,4 +1253,46 @@ theorem withdrawGuard_exec (s : MarketState) (amount : UInt64) :
       Bool.not_true, Bool.not_false, Nat.reduceAdd]
     simp
 
+/-- `withdraw` instructions 15–39: `price_checked`, `accrue` (modeled as identity here), `tx_context::sender`,
+`who` into local 17, `table::contains` and the no-account abort 5; exit `pc = 40`. -/
+def withdrawGateProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .moveLoc 1, .copyLoc 3, .callPriceChecked, .stLoc 14,
+   .copyLoc 0, .copyLoc 14, .moveLoc 3, .callTsMs, .callAccrue,
+   .copyLoc 4, .freezeRef, .callSender, .stLoc 17,
+   .copyLoc 0, .immBorrowField 6, .copyLoc 17, .tableContains,
+   .brFalse 34, .branch 40,
+   .moveLoc 0, .pop, .moveLoc 4, .pop, .ldU64 5, .abort 5,
+   .ret]
+
+def withdrawGateInit (s : MarketState) (present : Bool) (p ts ma now : UInt64) : M :=
+  { pc := 15,
+    locals := [.marketRef, .feedRef, .uninit, .clockRef, .ctxRef, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit],
+    stack := [], obj := [], mkt := s, feed := [p, ts, ma], now := now, acctPresent := present }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem withdrawGate_exec (s : MarketState) (present : Bool) (p ts ma now : UInt64)
+    (hp : p ≠ 0) (hts : ts ≤ now) (hage : now - ts ≤ ma) :
+    match exec withdrawGateProgram 60 (withdrawGateInit s present p ts ma now) with
+    | .ok m => present = true ∧ m.pc = 40 ∧ m.stack = [] ∧
+        m.locals[14]? = some (.u64 p) ∧ m.locals[17]? = some .addr ∧ m.mkt = s
+    | .err e => present = false ∧ e = .moveAbort 5 := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+  have hfr : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true ⟨hts, hage⟩
+  cases hpr : present with
+  | true =>
+    simp (config := { maxSteps := 4000000 }) only [exec, withdrawGateProgram, withdrawGateInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, decide_true,
+      decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp (config := { maxSteps := 4000000 })
+  | false =>
+    simp (config := { maxSteps := 4000000 }) only [exec, withdrawGateProgram, withdrawGateInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, List.getD_cons_zero, List.getD_cons_succ, hpr, hpF, hfr, decide_true,
+      decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp (config := { maxSteps := 4000000 })
+
 end Spec

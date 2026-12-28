@@ -45,6 +45,9 @@ inductive Ins where
   | callPnl
   | freezeRef
   | callTsMs
+  | callPriceChecked
+  | callAccrue
+  | callSender
   | callFundingRate
   | callFundingDelta
   | tableContains
@@ -424,6 +427,7 @@ def step (code : List Ins) (m : M) : Step :=
       | .clockRef :: _ => .yield { m with pc := m.pc + 1 }
       | .marketRef :: _ => .yield { m with pc := m.pc + 1 }
       | .acctRef :: _ => .yield { m with pc := m.pc + 1 }
+      | .ctxRef :: _ => .yield { m with pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .callFundingRate =>
       match m.stack with
@@ -444,6 +448,28 @@ def step (code : List Ins) (m : M) : Step :=
       -- `Call clock::timestamp_ms(&Clock)`: pops the clock reference, pushes the timestamp it holds.
       match m.stack with
       | .clockRef :: t => .yield { m with stack := .u64 m.now :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callPriceChecked =>
+      -- `Call price_checked(&PriceFeed, &Clock): u64`: the feed's `price` (field 0), refused when zero
+      -- (abort 3) or stale against `m.now` and `max_age_ms` (field 2, abort 2).
+      match m.stack with
+      | .clockRef :: .feedRef :: t =>
+        if decide (m.feed.getD 0 0 = 0) then .err (.moveAbort 3)
+        else
+          if decide (m.feed.getD 1 0 ≤ m.now ∧ m.now - m.feed.getD 1 0 ≤ m.feed.getD 2 0) then
+            .yield { m with stack := .u64 (m.feed.getD 0 0) :: t, pc := m.pc + 1 }
+          else .err (.moveAbort 2)
+      | _ => .err (.moveAbort 0x20002)
+    | .callAccrue =>
+      -- `Call accrue(&mut Market, u64, u64)`: modeled as the identity on `mkt` here; its funding effect is
+      -- proved separately by `accrue_exec` and composing it into this frame is still pending.
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .marketRef :: t => .yield { m with stack := t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callSender =>
+      -- `Call tx_context::sender(&TxContext): address`: the caller's address, an abstract `.addr`.
+      match m.stack with
+      | .ctxRef :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .writeRef =>
       match m.stack with
