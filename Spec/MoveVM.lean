@@ -47,6 +47,9 @@ inductive Ins where
   | callTsMs
   | callFundingRate
   | callFundingDelta
+  | tableContains
+  | tableBorrow
+  | immBorrowLoc (i : Nat)
   | castU128
   | castU64
   | div
@@ -73,6 +76,11 @@ inductive Operand where
   | clockRef
   | marketRef
   | marketField (k : Nat)
+  | addr
+  | ctxRef
+  | acctRef
+  | acctVal
+  | acctField (k : Nat)
   | uninit
   deriving Repr, DecidableEq, Inhabited
 
@@ -108,6 +116,25 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 5, .u128 x => some { s with fundingShort := x }
   | _, _ => none
 
+/-- The fields of the `Account` a `settle_close` works on, in the order the `Spec` programs index them:
+0 `size : u64`, 1 `is_long : bool`, 2 `entry_price : u64`, 3 `funding_entry : u128`, 4 `collateral : u64`. -/
+structure AccountState where
+  size : UInt64 := 0
+  isLong : Bool := true
+  entryPrice : UInt64 := 0
+  fundingEntry : U128 := 0
+  collateral : UInt64 := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Read an `Account` field through a reference (`readRef`). -/
+def AccountState.read (a : AccountState) : Nat → Option Operand
+  | 0 => some (.u64 a.size)
+  | 1 => some (.bool a.isLong)
+  | 2 => some (.u64 a.entryPrice)
+  | 3 => some (.u128 a.fundingEntry)
+  | 4 => some (.u64 a.collateral)
+  | _ => none
+
 /-- The fields of the object the call mutates: its `u64` fields, in declaration order. -/
 structure M where
   pc : Nat
@@ -120,6 +147,10 @@ structure M where
   now : UInt64 := 0
   /-- The `Market` behind the `&mut Market` reference. -/
   mkt : MarketState := {}
+  /-- Whether the `Market`'s `accounts` table contains the caller's `who` address. -/
+  acctPresent : Bool := true
+  /-- The `Account` stored at `who` in the `Market`'s `accounts` table. -/
+  acct : AccountState := {}
   deriving Repr, DecidableEq, Inhabited
 
 inductive Step where
@@ -191,6 +222,7 @@ def step (code : List Ins) (m : M) : Step :=
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
       | .feedRef :: t => .yield { m with stack := .feedField k :: t, pc := m.pc + 1 }
       | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
+      | .acctRef :: t => .yield { m with stack := .acctField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .mutBorrowField k =>
       match m.stack with
@@ -211,7 +243,31 @@ def step (code : List Ins) (m : M) : Step :=
         match m.mkt.read k with
         | some v => .yield { m with stack := v :: t, pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .acctRef :: t => .yield { m with stack := .acctVal :: t, pc := m.pc + 1 }
+      | .acctField k :: t =>
+        match m.acct.read k with
+        | some v => .yield { m with stack := v :: t, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
       | _ => .err (.moveAbort 0x20002)
+    | .tableContains =>
+      -- `Call table::contains<address, Account>(&Table<address, Account>, address): bool`: the table's
+      -- `accounts` field (field 6 of `Market`) is present as a `marketField 6` reference.
+      match m.stack with
+      | .addr :: .marketField 6 :: t =>
+        .yield { m with stack := .bool m.acctPresent :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .tableBorrow =>
+      -- `Call table::borrow<address, Account>(&Table<address, Account>, address): &Account`.
+      match m.stack with
+      | .addr :: .marketField 6 :: t =>
+        if m.acctPresent then .yield { m with stack := .acctRef :: t, pc := m.pc + 1 }
+        else .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .immBorrowLoc i =>
+      -- `ImmBorrowLoc i` on a local holding an `Account` value (the `rec` of `settle_close`).
+      match m.locals[i]? with
+      | some .acctVal => .yield { m with stack := .acctRef :: m.stack, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20003)
     | .freezeRef =>
       -- `FreezeRef` only changes the static type of a reference: `&mut T` → `&T`, same value on the stack.
       match m.stack with

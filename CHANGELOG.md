@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0
+
+* **Layer 2/4 toward `settle_close`**: machine gains `AccountState` (size, isLong, entryPrice, fundingEntry,
+  collateral), operands `addr`/`ctxRef`/`acctRef`/`acctVal`/`acctField k`, state `acctPresent : Bool` and
+  `acct : AccountState`, `accountField`-style `readRef`, instructions `tableContains` (`table::contains` on
+  `marketField 6`, the `accounts` table) and `tableBorrow` (`table::borrow` → `.acctRef`), and `immBorrowLoc i`
+  (borrow a local holding an `Account` value).
+* `Spec/Perps.lean`: `settleGuardProgram` / `settleGuard_exec` — the first 31 instructions (0–30) of
+  `perps::market::settle_close`: `accounts.contains(who)` else abort 5 (`ENoAccount`), `table::borrow` + `ReadRef`
+  into local 18, `ImmBorrowLoc` + `Account.size` `ReadRef`, `size > 0` else abort 13 (`ENoPosition`), and `Branch 31`
+  (sentinel `ret`). The theorem gives both abort codes with their exact preconditions and, when both guards pass,
+  `pc = 31`, empty stack and the state unchanged (the account was only read).
+* All `simp only` in `Spec/Perps.lean` now use `simp (config := { maxSteps := 4000000 }) only [...]`: with the
+  extra `step` arms the old proofs overflowed simp's default step budget.
+
 ## 0.9.0
 
 * **Layer 2 (cont.) — the `Market` reference**: `Spec/MoveVM` gains `MarketState` (the `Market` fields `accrue` touches:

@@ -30,12 +30,12 @@ theorem notional_exec (size price : UInt64)
   by_cases h0 : size = 0
   · subst h0
     have hz : U128.ofU64 0 = 0 := U128.ofU64_zero
-    simp only [exec, notionalProgram, callArgs, step, List.map_cons, List.map_nil,
+    simp (config := { maxSteps := 4000000 }) only [exec, notionalProgram, callArgs, step, List.map_cons, List.map_nil,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
       hz, U128.zero_mul, ite_true, Nat.reduceAdd, hden, ite_false]
   · have hne : U128.ofU64 size ≠ 0 := fun hc => h0 ((U128.ofU64_eq_zero_iff size).mp hc)
     have hd := hov h0
-    simp only [exec, notionalProgram, callArgs, step, List.map_cons, List.map_nil,
+    simp (config := { maxSteps := 4000000 }) only [exec, notionalProgram, callArgs, step, List.map_cons, List.map_nil,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
       hne, ite_false, hd, ite_true, Nat.reduceAdd, hden]
 
@@ -56,17 +56,17 @@ theorem fundingDelta_exec (price rate elapsed : UInt64)
       = U128.ofNat 3600000 := by decide
   by_cases hp : U128.ofU64 price = 0
   · rw [hp, U128.zero_mul]
-    simp only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
+    simp (config := { maxSteps := 4000000 }) only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.getElem?_cons_zero, List.set_cons_zero,
       List.set_cons_succ, hp, ite_true, U128.zero_mul, h10, hden, hdd, ite_false, Nat.reduceAdd]
   · have hA := h1 hp
     by_cases ha : U128.mul (U128.ofU64 price) (U128.ofU64 rate) = 0
     · have hA' : U128.div 0 (U128.ofU64 price) = U128.ofU64 rate := by rw [ha] at hA; exact hA
-      simp only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
+      simp (config := { maxSteps := 4000000 }) only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
         hp, ite_false, ha, hA', ite_true, U128.zero_mul, h10, hden, hdd, Nat.reduceAdd]
     · have hB := h2 ha
-      simp only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
+      simp (config := { maxSteps := 4000000 }) only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
         hp, ite_false, hA, ite_true, ha, hB, h10, hden, hdd, Nat.reduceAdd]
 
@@ -81,7 +81,7 @@ theorem notional_val_eq (size price : UInt64) (h : size.toNat * price.toNat < 2 
     apply U128.mul_val_eq_of_fits
     simpa using h
   have hd : (U128.ofNat 1000000).val = 1000000 := by
-    simp only [U128.ofNat_val]
+    simp (config := { maxSteps := 4000000 }) only [U128.ofNat_val]
   rw [hm, hd]
 
 /-- `perps::market::funding_owed_of(size : u64, acc : u128, entry : u128) : u64`, 40 instructions. -/
@@ -125,7 +125,7 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
   by_cases h1 : acc ≤ entry
   · rw [ite_eq_left (Or.inl h1)]
     have hb : decide (acc ≤ entry) = true := decide_eq_true h1
-    simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    simp (config := { maxSteps := 4000000 }) only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.set_cons_zero, List.set_cons_succ, hb, decide_true, Bool.not_true, ite_false, ite_true,
       Nat.reduceAdd]
     exact ⟨rfl, rfl⟩
@@ -133,7 +133,7 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
     by_cases h2 : size = 0
     · subst h2
       rw [ite_eq_left (Or.inr rfl)]
-      simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      simp (config := { maxSteps := 4000000 }) only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
         List.set_cons_zero, List.set_cons_succ, hb, decide_false, Bool.not_false, ite_false, ite_true,
         Nat.reduceAdd, decide_true]
       exact ⟨rfl, rfl⟩
@@ -151,7 +151,7 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
         have hgt : decide (U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry) = true :=
           decide_eq_true h3
         unfold fundingOwedCore at hgt
-        simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
           decide_true, hsubF, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
           Nat.reduceAdd]
@@ -160,7 +160,7 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
         have hgt : decide (U128.ofNat 18446744073709551615 < fundingOwedCore size acc entry) = false :=
           decide_eq_false_iff_not.mpr h3
         unfold fundingOwedCore at hgt
-        simp only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingOwedProgram, owedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb, decide_false, hsz,
           decide_true, hsubF, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
           Nat.reduceAdd]
@@ -209,11 +209,11 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
     exact hc ((U128.ofU64_eq_zero_iff b).mp hz)
   cases isLong with
   | true =>
-    simp only [pnlResult]
+    simp (config := { maxSteps := 4000000 }) only [pnlResult]
     by_cases h1 : mark ≤ entry
     · have h1t : (mark ≤ entry) = True := eq_true h1
       have hb : decide (mark ≤ entry) = true := decide_eq_true h1
-      simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
         List.set_cons_zero, List.set_cons_succ, h1t, true_or, ite_true, hb, decide_true, Bool.not_true,
         Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
       simp
@@ -226,7 +226,7 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
       by_cases h2 : size = 0
       · have h2t : (size = 0) = True := eq_true h2
         have hin : (size == 0) = true := hbeq size h2
-        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
           List.set_cons_zero, List.set_cons_succ, h1f, false_or, h2t, ite_true, hb, hin, decide_true,
           decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
         simp
@@ -235,17 +235,17 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
         have hne : U128.ofU64 size ≠ 0 := hne0 size h2
         have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 (mark - entry)))
             (U128.ofU64 size) = U128.ofU64 (mark - entry) := hov (mark - entry) hne
-        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
           List.set_cons_zero, List.set_cons_succ, h1f, h2f, false_or, or_false, ite_false, hb, hsz,
           hnlt, hne, hmul, pnlCore, h10, decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true,
           ite_true, Nat.reduceAdd]
         simp
   | false =>
-    simp only [pnlResult]
+    simp (config := { maxSteps := 4000000 }) only [pnlResult]
     by_cases h1 : entry ≤ mark
     · have h1t : (entry ≤ mark) = True := eq_true h1
       have hb : decide (entry ≤ mark) = true := decide_eq_true h1
-      simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
         List.set_cons_zero, List.set_cons_succ, h1t, true_or, ite_true, hb, decide_true, Bool.not_true,
         Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
       simp
@@ -258,7 +258,7 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
       by_cases h2 : size = 0
       · have h2t : (size = 0) = True := eq_true h2
         have hin : (size == 0) = true := hbeq size h2
-        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
           List.set_cons_zero, List.set_cons_succ, h1f, false_or, h2t, ite_true, hb, hin, decide_true,
           decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, Nat.reduceAdd]
         simp
@@ -267,7 +267,7 @@ theorem pnl_exec (size entry mark : UInt64) (isLong : Bool)
         have hne : U128.ofU64 size ≠ 0 := hne0 size h2
         have hmul : U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 (entry - mark)))
             (U128.ofU64 size) = U128.ofU64 (entry - mark) := hov (entry - mark) hne
-        simp only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+        simp (config := { maxSteps := 4000000 }) only [exec, pnlProgram, pnlInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
           List.set_cons_zero, List.set_cons_succ, h1f, h2f, false_or, or_false, ite_false, hb, hsz,
           hnlt, hne, hmul, pnlCore, h10, decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true,
           ite_true, Nat.reduceAdd]
@@ -305,7 +305,7 @@ theorem fundingRate_exec (long short fb : UInt64) :
     have hPt : (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = True := eq_true hP
     have htb : decide (U128.add (U128.ofU64 long) (U128.ofU64 short) = 0) = true := decide_eq_true hP
     rw [ite_eq_left ht]
-    simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+    simp (config := { maxSteps := 4000000 }) only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
       List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal, haddov,
       hPt, htb, decide_true, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true,
       Nat.reduceAdd]
@@ -323,7 +323,7 @@ theorem fundingRate_exec (long short fb : UInt64) :
       have hsubE : (long < short) = False := eq_false hsub
       by_cases hfb : U128.ofU64 fb = 0
       · have hfbT : (U128.ofU64 fb = 0) = True := eq_true hfb
-        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
           fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskT, hsb, hsubE, hfbT, hfb,
           U128.zero_mul, decide_true, decide_false, Bool.not_true, Bool.not_false,
@@ -333,7 +333,7 @@ theorem fundingRate_exec (long short fb : UInt64) :
         have hfbne : fb ≠ 0 := fun h => hfb ((U128.ofU64_eq_zero_iff fb).mpr h)
         have hmul : U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (long - short)))
             (U128.ofU64 fb) = U128.ofU64 (long - short) := U128.div_mul_ofU64_of_ne hfbne
-        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
           fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskT, hsb, hsubE, hfbF, hPn, hmul,
           decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
@@ -343,7 +343,7 @@ theorem fundingRate_exec (long short fb : UInt64) :
       have hskF : (short < long) = False := eq_false hsk
       by_cases hfb : U128.ofU64 fb = 0
       · have hfbT : (U128.ofU64 fb = 0) = True := eq_true hfb
-        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
           fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskF, hsb, hsk, hfbT, hfb,
           U128.zero_mul, decide_true, decide_false, Bool.not_true, Bool.not_false,
@@ -353,7 +353,7 @@ theorem fundingRate_exec (long short fb : UInt64) :
         have hfbne : fb ≠ 0 := fun h => hfb ((U128.ofU64_eq_zero_iff fb).mpr h)
         have hmul : U128.div (U128.mul (U128.ofU64 fb) (U128.ofU64 (short - long)))
             (U128.ofU64 fb) = U128.ofU64 (short - long) := U128.div_mul_ofU64_of_ne hfbne
-        simp only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, fundingRateProgram, fundingRateInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, fundingRateTotal,
           fundingRateSkew, fundingRateRatio, haddov, hPnf, htb, hskF, hsb, hsk, hfbF, hPn, hmul,
           decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
@@ -403,7 +403,7 @@ theorem equity_exec (coll size entry price owed : UInt64) (isLong : Bool) :
     have hloc : decide (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
         ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = true :=
       decide_eq_true hle
-    simp only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    simp (config := { maxSteps := 4000000 }) only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.set_cons_zero, List.set_cons_succ, hov1, hov2, hleT, hloc, decide_true, Bool.not_true,
       Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     simp
@@ -421,7 +421,7 @@ theorem equity_exec (coll size entry price owed : UInt64) (isLong : Bool) :
         (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed)) = true) = False := by
       rw [hsubF]
       exact Bool.false_eq_true
-    simp only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    simp (config := { maxSteps := 4000000 }) only [exec, equityProgram, equityInit, step, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.set_cons_zero, List.set_cons_succ, hov1, hov2, hleF, hloc, hsubF, hsubT, decide_true, decide_false, Bool.not_true,
       Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     simp
@@ -479,7 +479,7 @@ theorem priceChecked_exec (price ts maxAge now : UInt64) :
       rw [decide_eq_false_iff_not, hp]
       intro hpos
       exact Nat.lt_irrefl 0 (UInt64.lt_iff_toNat_lt.mp hpos)
-    simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+    simp (config := { maxSteps := 4000000 }) only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
       List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hgF, decide_false, decide_true,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     exact Or.inl ⟨hp, trivial⟩
@@ -491,20 +491,20 @@ theorem priceChecked_exec (price ts maxAge now : UInt64) :
         eq_false (fun hc => Nat.not_lt.mpr hsN (UInt64.lt_iff_toNat_lt.mp hc))
       by_cases hm : now - ts ≤ maxAge
       · have hmb : decide (now - ts ≤ maxAge) = true := decide_eq_true hm
-        simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, hmb, hsubE,
           decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
           ite_true, Nat.reduceAdd]
         unfold priceCheckedOK
         exact ⟨trivial, trivial, hp, hs, hm⟩
       · have hmb : decide (now - ts ≤ maxAge) = false := decide_eq_false_iff_not.mpr hm
-        simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+        simp (config := { maxSteps := 4000000 }) only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
           List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, hmb, hsubE,
           decide_true, decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false,
           ite_true, Nat.reduceAdd]
         exact Or.inr ⟨hp, Or.inr hm, trivial⟩
     · have hsb : decide (ts ≤ now) = false := decide_eq_false_iff_not.mpr hs
-      simp only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
+      simp (config := { maxSteps := 4000000 }) only [exec, priceCheckedProgram, priceCheckedInit, step, List.getElem?_cons_zero,
         List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hpg, hsb, decide_true,
         decide_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_false, ite_true,
         Nat.reduceAdd]
@@ -677,6 +677,57 @@ theorem accrue_exec (s : MarketState) (price now : UInt64) :
     injection hm with hm'
     subst hm'
     exact ⟨rfl, rfl⟩
+
+/-- The first 31 instructions of `perps::market::settle_close` (the two guards `accounts.contains(who)` →
+`ENoAccount` = 5 and `rec.size > 0` → `ENoPosition` = 13), plus a `ret` sentinel at pc 31 where the guarded body
+starts. Locals: 0 `market`, 1 `who` (address), 2 `price`, 3 `ctx`, 18 `rec : Account`; the rest uninitialised. -/
+def settleGuardProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableContains, .brFalse 6, .branch 12,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 5, .abort 5,
+   .copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableBorrow, .readRef, .stLoc 18,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef, .ldU64 0, .gt, .brFalse 25,
+   .branch 31,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 13, .abort 13,
+   .ret]
+
+def settleGuardInit (s : MarketState) (a : AccountState) (present : Bool) (price : UInt64) : M :=
+  { pc := 0,
+    locals := [.marketRef, .addr, .u64 price, .ctxRef, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit],
+    stack := [], obj := [], mkt := s, acct := a, acctPresent := present }
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem settleGuard_exec (s : MarketState) (a : AccountState) (present : Bool) (price : UInt64) :
+    (present = false → exec settleGuardProgram 32 (settleGuardInit s a present price) = .err (.moveAbort 5)) ∧
+    (present = true → a.size = 0 →
+      exec settleGuardProgram 32 (settleGuardInit s a present price) = .err (.moveAbort 13)) ∧
+    (present = true → 0 < a.size →
+      ∀ m, exec settleGuardProgram 32 (settleGuardInit s a present price) = .ok m →
+        m.pc = 31 ∧ m.stack = [] ∧ m.mkt = s) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hp
+    subst hp
+    simp (config := { maxSteps := 4000000 }) only [exec, settleGuardProgram, settleGuardInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+  · intro hp hs
+    subst hp
+    have hgb : decide ((0 : UInt64) < a.size) = false := by rw [hs]; rfl
+    simp (config := { maxSteps := 4000000 }) only [exec, settleGuardProgram, settleGuardInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      AccountState.read, hgb, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_true, ite_false,
+      Nat.reduceAdd]
+  · intro hp hs m hm
+    subst hp
+    have hgb : decide ((0 : UInt64) < a.size) = true := decide_eq_true hs
+    simp (config := { maxSteps := 4000000 }) only [exec, settleGuardProgram, settleGuardInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      AccountState.read, hgb, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_true, ite_false,
+      Nat.reduceAdd] at hm ⊢
+    injection hm with hm'
+    subst hm'
+    exact ⟨rfl, rfl, rfl⟩
 
 end Spec
 
