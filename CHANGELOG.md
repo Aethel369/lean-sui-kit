@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0
+
+* `Spec/Perps.lean`: `settleCloseStepProgram` / `settleCloseStep_exec` — `settle_close` instructions 169–204: the
+  `fee_eff > 0` join `insurance.join(settle.split(fee_eff))` (`MutBorrowField 10`, `MutBorrowLoc 19`, `balSplit`,
+  `balJoinField 10`, `Pop`) and the `is_long` branch subtracting the position `size` from `Market.long_size` (0) or
+  `Market.short_size` (1) (`ImmBorrowLoc 18`, `ImmBorrowField 1`, `Sub`, `MutBorrowField`, `WriteRef`). Postcondition:
+  `pc = 205`, empty stack, `vault`/`liquidity` unchanged, `insurance` grows by `fee_eff` only when `0 < fee_eff`,
+  `locals[19]? = some (.bal (settleAmt - fee_eff))` in that case, and `longSize`/`shortSize` decremented by the size on
+  the account's side. Conditional on `fee_eff ≤ settleAmt`, `¬ (insurance + fee_eff < insurance)`,
+  `¬ (longSize < size)`, `¬ (shortSize < size)`. Axioms: `[propext, Classical.choice, Quot.sound]`.
+* Machine: `MarketState.insurance` (field 10) added to `read`/`write`/`balOf`/`setBal`.
+
 ## 0.17.0
 
 * `Spec/Perps.lean`: `settlePayJoinProgram` / `settlePayJoin_exec` — `settle_close` instructions 143–155: `pay` into

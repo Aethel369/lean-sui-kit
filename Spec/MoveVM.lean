@@ -114,18 +114,22 @@ structure MarketState where
   liquidity : UInt64 := 0
   /-- `Market.open_fee_bps` (field 9). -/
   openFeeBps : UInt64 := 0
+  /-- `Market.insurance` (field 10). -/
+  insurance : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/
 def MarketState.balOf (s : MarketState) : Nat → Option UInt64
   | 7 => some s.vault
   | 8 => some s.liquidity
+  | 10 => some s.insurance
   | _ => none
 
 /-- Set a `Balance<SUI>` field of `Market` to a new amount. -/
 def MarketState.setBal (s : MarketState) : Nat → UInt64 → Option MarketState
   | 7, v => some { s with vault := v }
   | 8, v => some { s with liquidity := v }
+  | 10, v => some { s with insurance := v }
   | _, _ => none
 
 /-- Read a `Market` field through a reference (`readRef`). -/
@@ -139,6 +143,7 @@ def MarketState.read (s : MarketState) : Nat → Option Operand
   | 7 => some (.bal s.vault)
   | 8 => some (.bal s.liquidity)
   | 9 => some (.u64 s.openFeeBps)
+  | 10 => some (.bal s.insurance)
   | _ => none
 
 /-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
@@ -152,6 +157,7 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 7, .bal x => some { s with vault := x }
   | 8, .bal x => some { s with liquidity := x }
   | 9, .u64 x => some { s with openFeeBps := x }
+  | 10, .bal x => some { s with insurance := x }
   | _, _ => none
 
 /-- The fields of the `Account` a `settle_close` works on, in the order the `Spec` programs index them:

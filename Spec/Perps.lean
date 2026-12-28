@@ -965,7 +965,7 @@ theorem settleGain_exec (s : MarketState) (gain settleAmt : UInt64)
       have hlen : gain.toNat ≤ s.liquidity.toNat := UInt64.le_iff_toNat_le.mp hle
       have hleT : (gain ≤ s.liquidity) = True := eq_true hle
       simp (config := { maxSteps := 4000000 }) only [exec, settleGainProgram, settleGainInit, step,
-        MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
         hgb, hleb, hleT, hnoF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
         Bool.not_true, Bool.not_false, Nat.reduceAdd]
@@ -977,7 +977,7 @@ theorem settleGain_exec (s : MarketState) (gain settleAmt : UInt64)
         rw [UInt64.lt_iff_toNat_lt]; rw [UInt64.le_iff_toNat_le] at hle
         exact Nat.lt_of_le_of_ne (Nat.le_of_not_le hle) (fun hEq => hle (Nat.le_of_eq hEq.symm))
       simp (config := { maxSteps := 4000000 }) only [exec, settleGainProgram, settleGainInit, step,
-        MarketState.read, AccountState.read, MarketState.balOf, MarketState.setBal,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
         hgb, hleb, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
         Bool.not_true, Bool.not_false, Nat.reduceAdd]
@@ -1108,6 +1108,77 @@ theorem settlePayJoin_exec (s : MarketState) (pay settleAmt : UInt64)
       hd, hleT, hnoF, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
       Bool.not_true, Bool.not_false, Nat.reduceAdd]
     exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial, trivial, trivial⟩⟩
+
+/-- `settle_close` instructions 169–204: if `fee_eff > 0`, `insurance.join(settle.split(fee_eff))` (field 10), then
+the `is_long` branch subtracting the position `size` from `Market.long_size` (0) or `Market.short_size` (1). Exit
+`pc = 205`. -/
+def settleCloseStepProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 11, .ldU64 0, .gt, .brFalse 180,
+   .copyLoc 0, .mutBorrowField 10, .mutBorrowLoc 19, .moveLoc 11, .balSplit, .balJoinField 10, .pop,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef, .brFalse 195,
+   .copyLoc 0, .immBorrowField 0, .readRef, .immBorrowLoc 18, .immBorrowField 0, .readRef, .sub,
+   .copyLoc 0, .mutBorrowField 0, .writeRef, .branch 205,
+   .copyLoc 0, .immBorrowField 1, .readRef, .immBorrowLoc 18, .immBorrowField 0, .readRef, .sub,
+   .copyLoc 0, .mutBorrowField 1, .writeRef,
+   .ret]
+
+def settleCloseStepInit (s : MarketState) (a : AccountState) (feeEff settleAmt : UInt64) : M :=
+  { pc := 169,
+    locals := [.marketRef, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .u64 feeEff, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .acctVal, .bal settleAmt],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem settleCloseStep_exec (s : MarketState) (a : AccountState) (feeEff settleAmt : UInt64)
+    (hle : feeEff ≤ settleAmt) (hno : ¬ (s.insurance + feeEff < s.insurance))
+    (hlt : ¬ (s.longSize < a.size)) (hst : ¬ (s.shortSize < a.size)) :
+    match exec settleCloseStepProgram 45 (settleCloseStepInit s a feeEff settleAmt) with
+    | .ok m => m.pc = 205 ∧ m.stack = [] ∧
+        m.mkt.vault = s.vault ∧ m.mkt.liquidity = s.liquidity ∧
+        m.mkt.insurance = (if decide ((0 : UInt64) < feeEff) then s.insurance + feeEff else s.insurance) ∧
+        m.locals[19]? = some (.bal (if decide ((0 : UInt64) < feeEff) then settleAmt - feeEff else settleAmt)) ∧
+        m.mkt.longSize = (if a.isLong then s.longSize - a.size else s.longSize) ∧
+        m.mkt.shortSize = (if a.isLong then s.shortSize else s.shortSize - a.size)
+    | .err _ => False := by
+  have hleT : (feeEff ≤ settleAmt) = True := eq_true hle
+  have hnoF : (s.insurance + feeEff < s.insurance) = False := eq_false hno
+  have hltF : (s.longSize < a.size) = False := eq_false hlt
+  have hstF : (s.shortSize < a.size) = False := eq_false hst
+  cases hfee : decide ((0 : UInt64) < feeEff) with
+  | true =>
+    cases ha : a.isLong with
+    | true =>
+      simp (config := { maxSteps := 6000000 }) only [exec, settleCloseStepProgram, settleCloseStepInit, step,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hfee, ha, hleT, hnoF, hltF, hstF, decide_true, decide_false, ite_true, ite_false,
+        Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+    | false =>
+      simp (config := { maxSteps := 6000000 }) only [exec, settleCloseStepProgram, settleCloseStepInit, step,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hfee, ha, hleT, hnoF, hltF, hstF, decide_true, decide_false, ite_true, ite_false,
+        Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+  | false =>
+    cases ha : a.isLong with
+    | true =>
+      simp (config := { maxSteps := 6000000 }) only [exec, settleCloseStepProgram, settleCloseStepInit, step,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hfee, ha, hleT, hnoF, hltF, hstF, decide_true, decide_false, ite_true, ite_false,
+        Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
+    | false =>
+      simp (config := { maxSteps := 6000000 }) only [exec, settleCloseStepProgram, settleCloseStepInit, step,
+        MarketState.read, MarketState.write, AccountState.read, MarketState.balOf, MarketState.setBal,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hfee, ha, hleT, hnoF, hltF, hstF, decide_true, decide_false, ite_true, ite_false,
+        Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+      simp (config := { maxSteps := 4000000 })
 
 end Spec
 
