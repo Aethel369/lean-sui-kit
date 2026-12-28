@@ -51,6 +51,15 @@ inductive Ins where
   | tableBorrow
   | immBorrowLoc (i : Nat)
   | callFundingOwed
+  | balSplitField (k : Nat)
+  | balValueField (k : Nat)
+  | balJoinField (k : Nat)
+  | balValue
+  | balSplit
+  | balJoin
+  | coinFromBalance
+  | objectIdMarket
+  | emitClosed
   | castU128
   | castU64
   | div
@@ -82,6 +91,9 @@ inductive Operand where
   | acctRef
   | acctVal
   | acctField (k : Nat)
+  | bal (amt : UInt64)
+  | balLocRef (i : Nat)
+  | coin (amt : UInt64)
   | uninit
   deriving Repr, DecidableEq, Inhabited
 
@@ -95,7 +107,22 @@ structure MarketState where
   lastFundingMs : UInt64 := 0
   fundingLong : U128 := 0
   fundingShort : U128 := 0
+  /-- The `SUI` balance of `Market.vault` (field 7) and `Market.liquidity` (field 8); `Market.accounts` is field 6. -/
+  vault : UInt64 := 0
+  liquidity : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
+
+/-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/
+def MarketState.balOf (s : MarketState) : Nat → Option UInt64
+  | 7 => some s.vault
+  | 8 => some s.liquidity
+  | _ => none
+
+/-- Set a `Balance<SUI>` field of `Market` to a new amount. -/
+def MarketState.setBal (s : MarketState) : Nat → UInt64 → Option MarketState
+  | 7, v => some { s with vault := v }
+  | 8, v => some { s with liquidity := v }
+  | _, _ => none
 
 /-- Read a `Market` field through a reference (`readRef`). -/
 def MarketState.read (s : MarketState) : Nat → Option Operand
@@ -105,6 +132,8 @@ def MarketState.read (s : MarketState) : Nat → Option Operand
   | 3 => some (.u64 s.lastFundingMs)
   | 4 => some (.u128 s.fundingLong)
   | 5 => some (.u128 s.fundingShort)
+  | 7 => some (.bal s.vault)
+  | 8 => some (.bal s.liquidity)
   | _ => none
 
 /-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
@@ -115,6 +144,8 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 3, .u64 x => some { s with lastFundingMs := x }
   | 4, .u128 x => some { s with fundingLong := x }
   | 5, .u128 x => some { s with fundingShort := x }
+  | 7, .bal x => some { s with vault := x }
+  | 8, .bal x => some { s with liquidity := x }
   | _, _ => none
 
 /-- The fields of the `Account` a `settle_close` works on, in the order the `Spec` programs index them:
@@ -268,7 +299,84 @@ def step (code : List Ins) (m : M) : Step :=
       -- `ImmBorrowLoc i` on a local holding an `Account` value (the `rec` of `settle_close`).
       match m.locals[i]? with
       | some .acctVal => .yield { m with stack := .acctRef :: m.stack, pc := m.pc + 1 }
+      | some (.bal _) => .yield { m with stack := .balLocRef i :: m.stack, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
+    | .balSplitField k =>
+      match m.stack with
+      | .u64 amt :: .marketField j :: t =>
+        if j = k then
+          match m.mkt.balOf k with
+          | some v =>
+            if amt ≤ v then
+              match m.mkt.setBal k (v - amt) with
+              | some s' => .yield { m with stack := .bal amt :: t, mkt := s', pc := m.pc + 1 }
+              | none => .err (.moveAbort 0x2000b)
+            else .err (.moveAbort 0x2000b)
+          | none => .err (.moveAbort 0x2000b)
+        else .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .balValueField k =>
+      match m.stack with
+      | .marketField j :: t =>
+        if j = k then
+          match m.mkt.balOf k with
+          | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
+          | none => .err (.moveAbort 0x2000b)
+        else .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .balJoinField k =>
+      match m.stack with
+      | .bal amt :: .marketField j :: t =>
+        if j = k then
+          match m.mkt.balOf k with
+          | some v =>
+            if v + amt < v then .err .arithmeticOverflow
+            else
+              match m.mkt.setBal k (v + amt) with
+              | some s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
+              | none => .err (.moveAbort 0x2000b)
+          | none => .err (.moveAbort 0x2000b)
+        else .err (.moveAbort 0x20005)
+      | _ => .err (.moveAbort 0x20002)
+    | .balValue =>
+      match m.stack with
+      | .balLocRef i :: t =>
+        match m.locals[i]? with
+        | some (.bal a) => .yield { m with stack := .u64 a :: t, pc := m.pc + 1 }
+        | _ => .err (.moveAbort 0x2000b)
+      | _ => .err (.moveAbort 0x20002)
+    | .balSplit =>
+      match m.stack with
+      | .balLocRef i :: .u64 amt :: t =>
+        match m.locals[i]? with
+        | some (.bal a) =>
+          if amt ≤ a then
+            .yield { m with stack := .bal amt :: t, locals := m.locals.set i (.bal (a - amt)), pc := m.pc + 1 }
+          else .err (.moveAbort 0x2000b)
+        | _ => .err (.moveAbort 0x2000b)
+      | _ => .err (.moveAbort 0x20002)
+    | .balJoin =>
+      match m.stack with
+      | .balLocRef i :: .bal amt :: t =>
+        match m.locals[i]? with
+        | some (.bal a) =>
+          if a + amt < a then .err .arithmeticOverflow
+          else .yield { m with stack := t, locals := m.locals.set i (.bal (a + amt)), pc := m.pc + 1 }
+        | _ => .err (.moveAbort 0x2000b)
+      | _ => .err (.moveAbort 0x20002)
+    | .coinFromBalance =>
+      match m.stack with
+      | .bal amt :: t => .yield { m with stack := .coin amt :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .objectIdMarket =>
+      match m.stack with
+      | .marketRef :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .emitClosed =>
+      -- `event::emit<Closed>(&Closed)`: the event value is dropped from the stack (emission is an effect).
+      match m.stack with
+      | _ :: t => .yield { m with stack := t, pc := m.pc + 1 }
+      | [] => .err (.moveAbort 0x20002)
     | .freezeRef =>
       -- `FreezeRef` only changes the static type of a reference: `&mut T` → `&T`, same value on the stack.
       match m.stack with

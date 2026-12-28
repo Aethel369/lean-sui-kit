@@ -785,5 +785,54 @@ theorem settleCalc_exec (s : MarketState) (a : AccountState) (price : UInt64) :
       Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd]
     simp
 
+/-! ## `Balance<SUI>` conservation over the machine -/
+
+/-- `MutBorrowField Market.vault; ReadRef; balance::split`: the vault loses `amt`, the new balance has `amt`. -/
+def splitVaultProg : List Ins := [.balSplitField 7, .ret]
+
+/-- `balance::join` of a `Balance` into `Market.vault`. -/
+def joinVaultProg : List Ins := [.balJoinField 7, .ret]
+
+set_option linter.unusedSimpArgs false in
+theorem splitVault_conserves (s : MarketState) (amt : UInt64) :
+    (amt ≤ s.vault →
+      ∀ m, exec splitVaultProg 2
+          { pc := 0, locals := [], stack := [.u64 amt, .marketField 7], obj := [], mkt := s } = .ok m →
+        m.stack = [.bal amt] ∧ m.mkt.vault = s.vault - amt ∧ m.mkt.liquidity = s.liquidity ∧
+        m.mkt.vault.toNat + amt.toNat = s.vault.toNat) ∧
+    (¬ (amt ≤ s.vault) →
+      exec splitVaultProg 2
+          { pc := 0, locals := [], stack := [.u64 amt, .marketField 7], obj := [], mkt := s } =
+        .err (.moveAbort 0x2000b)) := by
+  refine ⟨?_, ?_⟩
+  · intro h m hm
+    have hle : amt.toNat ≤ s.vault.toNat := UInt64.le_iff_toNat_le.mp h
+    have hT : (amt ≤ s.vault) = True := eq_true h
+    simp (config := { maxSteps := 4000000 }) only [exec, splitVaultProg, step, List.getElem?_cons_zero, List.getElem?_cons_succ, MarketState.balOf,
+      MarketState.setBal, hT, decide_true, ite_true, ite_false, Nat.reduceAdd] at hm ⊢
+    injection hm with hm'
+    subst hm'
+    refine ⟨rfl, rfl, rfl, ?_⟩
+    rw [UInt64.toNat_sub_of_le s.vault amt h]
+    exact Nat.sub_add_cancel hle
+  · intro h
+    have hF : (amt ≤ s.vault) = False := eq_false h
+    simp (config := { maxSteps := 4000000 }) only [exec, splitVaultProg, step, List.getElem?_cons_zero, List.getElem?_cons_succ, MarketState.balOf,
+      MarketState.setBal, hF, decide_true, ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem joinVault_conserves (s : MarketState) (amt : UInt64)
+    (hno : ¬ (s.vault + amt < s.vault)) :
+    ∀ m, exec joinVaultProg 2
+        { pc := 0, locals := [], stack := [.bal amt, .marketField 7], obj := [], mkt := s } = .ok m →
+      m.stack = [] ∧ m.mkt.vault = s.vault + amt ∧ m.mkt.liquidity = s.liquidity := by
+  intro m hm
+  have hnoF : (s.vault + amt < s.vault) = False := eq_false hno
+  simp (config := { maxSteps := 4000000 }) only [exec, joinVaultProg, step, List.getElem?_cons_zero, List.getElem?_cons_succ, MarketState.balOf,
+    MarketState.setBal, hnoF, decide_true, ite_true, ite_false, Nat.reduceAdd] at hm ⊢
+  injection hm with hm'
+  subst hm'
+  exact ⟨rfl, rfl, rfl⟩
+
 end Spec
 

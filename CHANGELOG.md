@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0
+
+* **`Balance<SUI>` / `Coin<SUI>` model with conservation** for the rest of `settle_close`: `MarketState` gains
+  `vault`/`liquidity` (fields 7/8, amounts) with `balOf`/`setBal`; operands `bal amt`, `balLocRef i`, `coin amt`;
+  instructions `balSplitField k` (`MutBorrowField`+`balance::split` → new `bal`, field loses `amt`, abort `0x2000b` on
+  underflow), `balValueField k` (`balance::value`), `balJoinField k` (`balance::join`, `arithmeticOverflow` on wrap),
+  `balValue`/`balSplit`/`balJoin` on a local balance (`ImmBorrowLoc` on a `.bal` local now yields `balLocRef i`),
+  `coinFromBalance` (`bal → coin`), `objectIdMarket` (`object::id<Market>` → `addr`), `emitClosed`
+  (`event::emit<Closed>` drops the event).
+* `Spec/Perps.lean`: `splitVault_conserves` — `balance::split` on `Market.vault`: if `amt ≤ vault` the VM returns the
+  new balance `[.bal amt]`, `vault' = vault - amt`, `liquidity` untouched, and `vault'.toNat + amt.toNat = vault.toNat`
+  (conservation); otherwise `.err (.moveAbort 0x2000b)`. `joinVault_conserves` — with `¬ (vault + amt < vault)` the
+  join returns `[]` with `vault' = vault + amt` and `liquidity` untouched. Axioms: `[propext, Classical.choice,
+  Quot.sound]`.
+
 ## 0.11.0
 
 * `Spec/Perps.lean`: `settleCalcProgram` / `settleCalc_exec` — `settle_close` instructions 31–78 (48 instructions):
