@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0
+
+* `Spec/Perps.lean`: `settleCalcProgram` / `settleCalc_exec` — `settle_close` instructions 31–78 (48 instructions):
+  `acc_now` (the `is_long` branch over `Market.funding_long`/`funding_short` via `ImmBorrowLoc 18` +
+  `Account.is_long`), `owed = funding_owed_of(size, acc_now, funding_entry)` (`callFundingOwed`),
+  `gain = pnl_of(size, entry_price, price, is_long)` and `loss = pnl_of(size, price, entry_price, is_long)` (the two
+  `callPnl`), read through `ImmBorrowLoc`/`Account` fields. Entry `pc = 31`, exit `pc = 79` (a `ret` sentinel in the
+  program, fuel 60 since the two `is_long` paths differ in length: 44 vs 43 steps). The theorem states `pc = 79`,
+  empty stack and the three results in locals 15 (`owed`), 12 (`gain`), 13 (`loss`); local 8 (`acc_now`) is consumed
+  by `MoveLoc 8` at instruction 49 and is therefore `uninit` (asserting it was the one remaining error).
+  Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.10.1
 
 * Machine prep for the rest of `settle_close`: `Ins.callFundingOwed` models `Call funding_owed_of(u64, u128, u128)`

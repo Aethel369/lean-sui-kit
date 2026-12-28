@@ -720,5 +720,70 @@ theorem settleGuard_exec (s : MarketState) (a : AccountState) (present : Bool) (
     subst hm'
     exact ⟨rfl, rfl, rfl⟩
 
+/-- `settle_close` instructions 31–78 on top of the guard prefix: `acc_now` (`is_long` branch over
+`Market.funding_long`/`funding_short`), `owed = funding_owed_of(size, acc_now, funding_entry)`,
+`gain = pnl_of(size, entry_price, price, is_long)`, `loss = pnl_of(size, price, entry_price, is_long)`. Entry pc 31,
+exit pc 79 (a `ret` sentinel). -/
+def settleCalcProgram : List Ins :=
+  [.copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableContains, .brFalse 6, .branch 12,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 5, .abort 5,
+   .copyLoc 0, .immBorrowField 6, .copyLoc 1, .tableBorrow, .readRef, .stLoc 18,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef, .ldU64 0, .gt, .brFalse 25,
+   .branch 31,
+   .moveLoc 0, .pop, .moveLoc 3, .pop, .ldU64 13, .abort 13,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef, .brFalse 40,
+   .copyLoc 0, .immBorrowField 4, .readRef, .stLoc 4, .branch 44,
+   .copyLoc 0, .immBorrowField 5, .readRef, .stLoc 4,
+   .moveLoc 4, .stLoc 8,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .moveLoc 8,
+   .immBorrowLoc 18, .immBorrowField 3, .readRef,
+   .callFundingOwed, .stLoc 15,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .immBorrowLoc 18, .immBorrowField 2, .readRef,
+   .copyLoc 2,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef,
+   .callPnl, .stLoc 12,
+   .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .copyLoc 2,
+   .immBorrowLoc 18, .immBorrowField 2, .readRef,
+   .immBorrowLoc 18, .immBorrowField 1, .readRef,
+   .callPnl, .stLoc 13,
+   .ret]
+
+/-- Entry state of the computation block: the locals of `settleGuardInit` with `rec : Account` (local 18) already
+read out of the table, `pc = 31`. -/
+def settleCalcInit (s : MarketState) (a : AccountState) (price : UInt64) : M :=
+  { pc := 31,
+    locals := [.marketRef, .addr, .u64 price, .ctxRef, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .acctVal, .uninit],
+    stack := [], obj := [], mkt := s, acct := a }
+
+/-- `acc_now`: the funding accumulator of the account's side. -/
+def settleAccNow (s : MarketState) (a : AccountState) : U128 :=
+  if a.isLong then s.fundingLong else s.fundingShort
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem settleCalc_exec (s : MarketState) (a : AccountState) (price : UInt64) :
+    match exec settleCalcProgram 60 (settleCalcInit s a price) with
+    | .ok m => m.pc = 79 ∧ m.stack = [] ∧
+        m.locals[15]? = some (.u64 (fundingOwedResult a.size (settleAccNow s a) a.fundingEntry)) ∧
+        m.locals[12]? = some (.u64 (pnlResult a.size a.entryPrice price a.isLong)) ∧
+        m.locals[13]? = some (.u64 (pnlResult a.size price a.entryPrice a.isLong))
+    | .err _ => False := by
+  unfold settleAccNow
+  cases ha : a.isLong
+  · simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+      MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
+      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd]
+    simp
+  · simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+      MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
+      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd]
+    simp
+
 end Spec
 
