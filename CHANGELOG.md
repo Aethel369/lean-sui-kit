@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+
+* `Spec/Perps.lean`: `settlePayProgram` / `settlePay_exec` — `settle_close` instructions 124–142: `debit = loss +
+  owed` in `u128` (`CastU128` twice, `Add` with `addOverflow` discharged by `addOverflow_ofU64`), the comparison
+  `debit > settle.value()` (`ImmBorrowLoc 19`, `balValue`, `CastU128`, `Gt`) and `pay = min(settle.value(), debit)`
+  into local 5 (`settle.value()` when `debit > value`, else `debit as u64` via `CastU64`). Postcondition: `pc = 143`,
+  empty stack, `mkt` unchanged, and the two cases keyed by the `decide` of the comparison; both branches of the bytecode
+  covered. Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.14.0
 
 * `Spec/Perps.lean`: `settleGainProgram` / `settleGain_exec` — `settle_close` instructions 100–123 (the `gain > 0`

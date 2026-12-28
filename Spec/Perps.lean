@@ -983,5 +983,47 @@ theorem settleGain_exec (s : MarketState) (gain settleAmt : UInt64)
         Bool.not_true, Bool.not_false, Nat.reduceAdd]
       exact ⟨hpos, hgt, trivial⟩
 
+/-- `settle_close` instructions 124–142: `debit = loss + owed` in `u128`, then `pay = min(settle.value(), debit)`:
+if `debit > settle.value()` the `u64` `settle.value()` (local 5) is used, else `debit as u64` (`CastU64`). Exit pc 143. -/
+def settlePayProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .moveLoc 13, .castU128, .moveLoc 15, .castU128, .add, .stLoc 9,
+   .copyLoc 9, .immBorrowLoc 19, .balValue, .castU128, .gt, .brFalse 140,
+   .immBorrowLoc 19, .balValue, .stLoc 5, .branch 143,
+   .moveLoc 9, .castU64, .stLoc 5,
+   .ret]
+
+def settlePayInit (s : MarketState) (loss owed settleAmt : UInt64) : M :=
+  { pc := 124,
+    locals := [.uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .uninit, .u64 loss, .uninit, .u64 owed, .uninit, .uninit, .uninit, .bal settleAmt],
+    stack := [], obj := [], mkt := s }
+
+set_option linter.unusedSimpArgs false in
+theorem settlePay_exec (s : MarketState) (loss owed settleAmt : UInt64) :
+    match exec settlePayProgram 25 (settlePayInit s loss owed settleAmt) with
+    | .ok m => m.pc = 143 ∧ m.stack = [] ∧ m.mkt = s ∧
+        ((decide (U128.ofU64 settleAmt < U128.add (U128.ofU64 loss) (U128.ofU64 owed)) = true ∧
+            m.locals[5]? = some (.u64 settleAmt) ∧
+            m.locals[9]? = some (.u128 (U128.add (U128.ofU64 loss) (U128.ofU64 owed)))) ∨
+         (decide (U128.ofU64 settleAmt < U128.add (U128.ofU64 loss) (U128.ofU64 owed)) = false ∧
+            m.locals[5]? = some (.u64 (U128.add (U128.ofU64 loss) (U128.ofU64 owed)).toU64)))
+    | .err _ => False := by
+  have hov : U128.addOverflow (U128.ofU64 loss) (U128.ofU64 owed) = false :=
+    U128.addOverflow_ofU64 loss owed
+  cases hd : decide (U128.ofU64 settleAmt < U128.add (U128.ofU64 loss) (U128.ofU64 owed)) with
+  | true =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settlePayProgram, settlePayInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, hov, hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inl ⟨trivial, trivial, trivial⟩⟩
+  | false =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settlePayProgram, settlePayInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, hov, hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial⟩⟩
+
 end Spec
 
