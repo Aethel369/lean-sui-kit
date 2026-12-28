@@ -1180,5 +1180,47 @@ theorem settleCloseStep_exec (s : MarketState) (a : AccountState) (feeEff settle
         Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
 
+/-- `settle_close` instructions 205–245: `table::borrow_mut` of the caller's `Account` (local 7), zeroing of
+`size`/`entry_price`/`collateral`/`funding_entry`, `payout = settle.value()`, `coin::from_balance`, `object::id<Market>`,
+`Pack Closed` + `event::emit<Closed>` and the return of the coin. End at 245 (`Ret`). -/
+def settleCloseFinishProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 0, .mutBorrowField 6, .copyLoc 1, .tableBorrow, .stLoc 7,
+   .ldU64 0, .copyLoc 7, .mutBorrowField 0, .writeRef,
+   .ldU64 0, .copyLoc 7, .mutBorrowField 2, .writeRef,
+   .ldU64 0, .copyLoc 7, .mutBorrowField 4, .writeRef,
+   .ldU128 0, .moveLoc 7, .mutBorrowField 3, .writeRef,
+   .immBorrowLoc 19, .balValue, .stLoc 17,
+   .moveLoc 19, .moveLoc 3, .coinFromBalance, .stLoc 14,
+   .moveLoc 0, .freezeRef, .objectIdMarket,
+   .moveLoc 1, .immBorrowLoc 18, .immBorrowField 0, .readRef,
+   .moveLoc 12, .moveLoc 17, .packClosed, .emitClosed,
+   .moveLoc 14, .ret]
+
+def settleCloseFinishInit (s : MarketState) (a : AccountState) (gain settleAmt : UInt64) : M :=
+  { pc := 205,
+    locals := [.marketRef, .addr, .uninit, .ctxRef, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .uninit, .uninit, .u64 gain, .uninit, .uninit, .uninit, .uninit, .uninit, .acctVal, .bal settleAmt],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem settleCloseFinish_exec (s : MarketState) (a : AccountState) (gain settleAmt : UInt64) :
+    match exec settleCloseFinishProgram 60 (settleCloseFinishInit s a gain settleAmt) with
+    | .ok m => m.pc = 245 ∧ m.stack = [.coin settleAmt] ∧ m.mkt = s ∧
+        m.acct = { a with size := 0, entryPrice := 0, collateral := 0, fundingEntry := 0 } ∧
+        m.locals[14]? = some .uninit ∧ m.locals[19]? = some .uninit ∧
+        m.locals[17]? = some .uninit ∧ m.locals[7]? = some .uninit ∧
+        m.locals[12]? = some .uninit ∧ m.locals[1]? = some .uninit ∧
+        m.locals[3]? = some .uninit ∧ m.locals[0]? = some .uninit
+    | .err _ => False := by
+  simp (config := { maxSteps := 6000000 }) only [exec, settleCloseFinishProgram, settleCloseFinishInit, step,
+    MarketState.read, MarketState.write, AccountState.read, AccountState.write,
+    MarketState.balOf, MarketState.setBal,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    ite_true, ite_false, decide_true, decide_false, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+    Nat.reduceAdd]
+  simp
+
 end Spec
 

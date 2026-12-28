@@ -61,6 +61,7 @@ inductive Ins where
   | coinFromBalance
   | objectIdMarket
   | emitClosed
+  | packClosed
   | callNotional
   | castU128
   | castU64
@@ -96,6 +97,7 @@ inductive Operand where
   | bal (amt : UInt64)
   | balLocRef (i : Nat)
   | coin (amt : UInt64)
+  | event
   | uninit
   deriving Repr, DecidableEq, Inhabited
 
@@ -178,6 +180,14 @@ def AccountState.read (a : AccountState) : Nat → Option Operand
   | 3 => some (.u128 a.fundingEntry)
   | 4 => some (.u64 a.collateral)
   | _ => none
+
+/-- Write one of the `Account` fields (0 size, 2 entry_price, 3 funding_entry, 4 collateral). -/
+def AccountState.write (a : AccountState) : Nat → Operand → Option AccountState
+  | 0, .u64 v => some { a with size := v }
+  | 2, .u64 v => some { a with entryPrice := v }
+  | 3, .u128 v => some { a with fundingEntry := v }
+  | 4, .u64 v => some { a with collateral := v }
+  | _, _ => none
 
 /-- The fields of the object the call mutates: its `u64` fields, in declaration order. -/
 structure M where
@@ -272,6 +282,7 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
       | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
+      | .acctRef :: t => .yield { m with stack := .acctField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .readRef =>
       match m.stack with
@@ -382,7 +393,14 @@ def step (code : List Ins) (m : M) : Step :=
       | _ => .err (.moveAbort 0x20002)
     | .coinFromBalance =>
       match m.stack with
+      | .ctxRef :: .bal amt :: t => .yield { m with stack := .coin amt :: t, pc := m.pc + 1 }
       | .bal amt :: t => .yield { m with stack := .coin amt :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packClosed =>
+      -- `Pack[11](Closed)`: builds the event value from `id, who, size, gain, payout` as an opaque token.
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .u64 _ :: .addr :: .addr :: t =>
+        .yield { m with stack := .event :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .objectIdMarket =>
       match m.stack with
@@ -404,6 +422,8 @@ def step (code : List Ins) (m : M) : Step :=
       | .obj :: _ => .yield { m with pc := m.pc + 1 }
       | .feedRef :: _ => .yield { m with pc := m.pc + 1 }
       | .clockRef :: _ => .yield { m with pc := m.pc + 1 }
+      | .marketRef :: _ => .yield { m with pc := m.pc + 1 }
+      | .acctRef :: _ => .yield { m with pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .callFundingRate =>
       match m.stack with
@@ -434,6 +454,10 @@ def step (code : List Ins) (m : M) : Step :=
       | .marketField k :: v :: t =>
         match m.mkt.write k v with
         | some s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
+      | .acctField k :: v :: t =>
+        match m.acct.write k v with
+        | some a' => .yield { m with stack := t, acct := a', pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
       | _ => .err (.moveAbort 0x20002)
     | .add =>

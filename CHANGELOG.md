@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.19.0
+
+* `Spec/Perps.lean`: `settleCloseFinishProgram` / `settleCloseFinish_exec` — `settle_close` instructions 205–245:
+  `table::borrow_mut` of the caller's `Account` (`TableBorrow` into local 7), zeroing of `size`, `entry_price`,
+  `collateral` (`u64`) and `funding_entry` (`u128`), `payout = balance::value(settle)` (`ImmBorrowLoc 19`, `balValue`),
+  `coin::from_balance` (`Coin<SUI>` into local 14), `object::id<Market>` (`MoveLoc 0; FreezeRef; objectIdMarket`),
+  `Pack Closed` (`packClosed`: id, who, size, gain, payout) + `event::emit<Closed>`, `MoveLoc 14; Ret`.
+  Postcondition: `pc = 245`, stack `[.coin settleAmt]`, `mkt` unchanged, `acct` with those four fields zeroed,
+  locals 0/1/3/7/12/14/17/19 consumed. Unconditional (no branches, no hypotheses). Axioms:
+  `[propext, Classical.choice, Quot.sound]`. **`settle_close` is now bytecode-refined in full (246/246).**
+* Machine additions used here: `AccountState.write` + `WriteRef` on `.acctField`; `MutBorrowField` on `.acctRef`;
+  `FreezeRef` on `.marketRef`/`.acctRef`; `CoinFromBalance` accepting `.ctxRef` above `.bal`; `Ins.packClosed` and
+  `Operand.event` for the `Closed` event value.
+
 ## 0.18.0
 
 * `Spec/Perps.lean`: `settleCloseStepProgram` / `settleCloseStep_exec` — `settle_close` instructions 169–204: the
