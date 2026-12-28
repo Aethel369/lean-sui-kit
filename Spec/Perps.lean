@@ -1025,5 +1025,44 @@ theorem settlePay_exec (s : MarketState) (loss owed settleAmt : UInt64) :
       Bool.not_true, Bool.not_false, Nat.reduceAdd]
     exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial⟩⟩
 
+/-- `settle_close` instructions 156–168: `fee_eff = min(fee, settle.value())` into local 11 (that is local 6 then
+local 11 of the bytecode). Exit pc 169. -/
+def settleFeeEffProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .copyLoc 10, .immBorrowLoc 19, .balValue, .gt, .brFalse 165,
+   .immBorrowLoc 19, .balValue, .stLoc 6, .branch 167,
+   .moveLoc 10, .stLoc 6,
+   .moveLoc 6, .stLoc 11,
+   .ret]
+
+def settleFeeEffInit (s : MarketState) (fee settleAmt : UInt64) : M :=
+  { pc := 156,
+    locals := [.uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit,
+      .u64 fee, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .uninit, .bal settleAmt],
+    stack := [], obj := [], mkt := s }
+
+set_option linter.unusedSimpArgs false in
+theorem settleFeeEff_exec (s : MarketState) (fee settleAmt : UInt64) :
+    match exec settleFeeEffProgram 20 (settleFeeEffInit s fee settleAmt) with
+    | .ok m => m.pc = 169 ∧ m.stack = [] ∧ m.mkt = s ∧
+        ((decide (settleAmt < fee) = true ∧ m.locals[11]? = some (.u64 settleAmt) ∧
+            m.locals[10]? = some (.u64 fee)) ∨
+         (decide (settleAmt < fee) = false ∧ m.locals[11]? = some (.u64 fee) ∧
+            m.locals[10]? = some .uninit))
+    | .err _ => False := by
+  cases hd : decide (settleAmt < fee) with
+  | true =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settleFeeEffProgram, settleFeeEffInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inl ⟨trivial, trivial, trivial⟩⟩
+  | false =>
+    simp (config := { maxSteps := 4000000 }) only [exec, settleFeeEffProgram, settleFeeEffInit, step,
+      MarketState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+      List.set_cons_succ, hd, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    exact ⟨trivial, trivial, trivial, Or.inr ⟨trivial, trivial, trivial⟩⟩
+
 end Spec
 

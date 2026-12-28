@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0
+
+* `Spec/Perps.lean`: `settleFeeEffProgram` / `settleFeeEff_exec` — `settle_close` instructions 156–168:
+  `fee_eff = min(fee, settle.value())` into local 11 (`Gt` on `fee` vs `balance::value(settle)`, the two `StLoc 6`
+  paths and `MoveLoc 6; StLoc 11`). Postcondition: `pc = 169`, empty stack, `mkt` unchanged, and the two cases keyed by
+  `decide (settleAmount < fee)` — local 11 gets `settleAmount` (fee branch taken) or `fee` (local 10 consumed by
+  `MoveLoc 10`). Axioms: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.15.0
 
 * `Spec/Perps.lean`: `settlePayProgram` / `settlePay_exec` — `settle_close` instructions 124–142: `debit = loss +
