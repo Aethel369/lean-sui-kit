@@ -311,4 +311,105 @@ def liquidateInit (s : MarketState) (a : AccountState) (present : Bool) (p ts ma
       .uninit, .uninit, .uninit, .uninit, .uninit, .uninit],
     stack := [], obj := [], mkt := s, acct := a, acctPresent := present, feed := [p, ts, ma], now := now }
 
+/-- `liquidate`: the model of the 290 instructions. `price_checked` (abort 3/2), `accrueModel`, account presence
+(abort 5), `size > 0` (abort 13), owed, equity, notional, the MMR guard (abort 10), bounty = min(raw, equity),
+gain/loss (pnl), vault split of collateral, optional liquidity split/join for a gain (abort 8 if insolvent),
+`pay = min(debit, settle)`, optional liquidity join, `rest = settle - bounty` to insurance, long/short size
+decrease, zeroing of the account fields and `Coin<SUI>` payout. Arithmetic overflow guards of the balance
+splits/joins and of the u128 products `equity*10000`, `notional*mmr_bps`, `notional*100` are hypotheses of
+`liquidate_exec`. -/
+def liquidateModel (s : MarketState) (a : AccountState) (present : Bool) (p ts ma now : UInt64) : Except Err (MarketState × AccountState × UInt64) :=
+  if decide (p = 0) then .error (.moveAbort 3)
+  else if decide (ts ≤ now ∧ now - ts ≤ ma) then
+    match accrueModel s p now with
+    | .error e => .error e
+    | .ok s1 =>
+      if !present then .error (.moveAbort 5)
+      else if a.size = 0 then .error (.moveAbort 13)
+      else
+        let accNow : U128 := if a.isLong then s1.fundingLong else s1.fundingShort
+        let owed : UInt64 := fundingOwedResult a.size accNow a.fundingEntry
+        let equity : UInt64 := equityModel a.collateral a.size a.entryPrice p owed a.isLong
+        let notional : U128 := notionalResult a.size p
+        if !(decide (U128.mul (U128.ofU64 equity) (U128.ofNat 10000) <
+            U128.mul notional (U128.ofU64 s1.mmrBps))) then .error (.moveAbort 10)
+        else if a.collateral > s1.vault then .error (.moveAbort 0x2000b)
+        else
+          let rawBounty : UInt64 :=
+            (U128.div (U128.mul notional (U128.ofU64 100)) (U128.ofNat 10000)).toU64
+          let bounty : UInt64 := if decide (equity < rawBounty) then equity else rawBounty
+          let gain : UInt64 := pnlResult a.size a.entryPrice p a.isLong
+          let loss : UInt64 := pnlResult a.size p a.entryPrice a.isLong
+          let sV : MarketState := { s1 with vault := s1.vault - a.collateral }
+          let settle0 : UInt64 := a.collateral
+          if 0 < gain then
+            if sV.liquidity < gain then .error (.moveAbort 8)
+            else if a.collateral + gain < a.collateral then .error .arithmeticOverflow
+            else
+              let sV2 : MarketState := { sV with liquidity := sV.liquidity - gain }
+              let settle1 : UInt64 := a.collateral + gain
+              let debit : U128 := U128.add (U128.ofU64 loss) (U128.ofU64 owed)
+              let pay : UInt64 :=
+                if decide (U128.ofU64 settle1 < debit) then settle1 else UInt64.ofNat debit.val
+              let sV3 : MarketState :=
+                if 0 < pay then
+                  if sV2.liquidity + pay < sV2.liquidity then sV2
+                  else { sV2 with liquidity := sV2.liquidity + pay }
+                else sV2
+              if 0 < pay ∧ sV2.liquidity + pay < sV2.liquidity then .error .arithmeticOverflow
+              else
+                let settle2 : UInt64 := if 0 < pay then settle1 - pay else settle1
+                let rest : UInt64 := settle2 - bounty
+                if settle2 < bounty then .error .arithmeticOverflow
+                else
+                  let sV4 : MarketState :=
+                    if 0 < rest then
+                      if sV3.insurance + rest < sV3.insurance then sV3
+                      else { sV3 with insurance := sV3.insurance + rest }
+                    else sV3
+                  if 0 < rest ∧ sV3.insurance + rest < sV3.insurance then .error .arithmeticOverflow
+                  else
+                    let fin : MarketState :=
+                      if a.isLong then
+                        if sV4.longSize < a.size then sV4
+                        else { sV4 with longSize := sV4.longSize - a.size }
+                      else
+                        if sV4.shortSize < a.size then sV4
+                        else { sV4 with shortSize := sV4.shortSize - a.size }
+                    if a.isLong ∧ sV4.longSize < a.size then .error .arithmeticOverflow
+                    else if ¬ a.isLong ∧ sV4.shortSize < a.size then .error .arithmeticOverflow
+                    else .ok (fin, settleCloseAcct a, settle2 - bounty)
+          else
+            let debit : U128 := U128.add (U128.ofU64 loss) (U128.ofU64 owed)
+            let pay : UInt64 := if decide (U128.ofU64 settle0 < debit) then settle0 else UInt64.ofNat debit.val
+            let sV2 : MarketState :=
+              if 0 < pay then
+                if sV.liquidity + pay < sV.liquidity then sV
+                else { sV with liquidity := sV.liquidity + pay }
+              else sV
+            if 0 < pay ∧ sV.liquidity + pay < sV.liquidity then .error .arithmeticOverflow
+            else
+              let settle2 : UInt64 := if 0 < pay then settle0 - pay else settle0
+              let rest : UInt64 := settle2 - bounty
+              if settle2 < bounty then .error .arithmeticOverflow
+              else
+                let sV4 : MarketState :=
+                  if 0 < rest then
+                    if sV2.insurance + rest < sV2.insurance then sV2
+                    else { sV2 with insurance := sV2.insurance + rest }
+                  else sV2
+                if 0 < rest ∧ sV2.insurance + rest < sV2.insurance then .error .arithmeticOverflow
+                else
+                  let fin : MarketState :=
+                    if a.isLong then
+                      if sV4.longSize < a.size then sV4
+                      else { sV4 with longSize := sV4.longSize - a.size }
+                    else
+                      if sV4.shortSize < a.size then sV4
+                      else { sV4 with shortSize := sV4.shortSize - a.size }
+                  if a.isLong ∧ sV4.longSize < a.size then .error .arithmeticOverflow
+                  else if ¬ a.isLong ∧ sV4.shortSize < a.size then .error .arithmeticOverflow
+                  else .ok (fin, settleCloseAcct a, settle2 - bounty)
+  else .error (.moveAbort 2)
+
 end Spec
