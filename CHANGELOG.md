@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.25.0
+
+* `Spec/PerpsDefs.lean` + `Spec/MoveVM.lean`: `MarketState.maxLeverage` (field 11, `Market.max_leverage`) added to the
+  structure and to `MarketState.read` / `MarketState.write`, with the doc comment of `MarketState` adjusted.
+* `withdraw` 98–134 is **not proved yet**. The attempted `withdrawAbort6_exec` (98–103) / `withdrawKept_exec`
+  (104–134: `kept = free - amount`, `size > 0` leverage check, `Abort 12`) did not close: the `brFalse` over
+  `decide (notionalResult a.size p ≤ prod)` leaves the `if` inside the instruction index `code[if P then 128 else
+  129]?` that `simp only` neither `ite_eq_left/right` nor the `decide` equations rewrite. The work-in-progress patch
+  (kept out of the tree so `lake build` stays at 0 errors / 0 warnings) is at
+  `scratch/wip_withdraw_kept.patch`. Next approach: `split` on the `if` before unfolding the `exec`, or index the
+  program with a `Nat` `let` bound by an equation.
+
 ## 0.24.0
 
 * `Spec/Perps.lean`: `withdrawPayProgram` / `withdrawPay_exec` — `withdraw` instructions 135–171:

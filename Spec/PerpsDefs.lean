@@ -26,6 +26,8 @@ structure MarketState where
   openFeeBps : UInt64 := 0
   /-- `Market.insurance` (field 10). -/
   insurance : UInt64 := 0
+  /-- `Market.max_leverage` (field 11). -/
+  maxLeverage : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/

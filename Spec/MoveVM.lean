@@ -118,6 +118,7 @@ def MarketState.read (s : MarketState) : Nat → Option Operand
   | 8 => some (.bal s.liquidity)
   | 9 => some (.u64 s.openFeeBps)
   | 10 => some (.bal s.insurance)
+  | 11 => some (.u64 s.maxLeverage)
   | _ => none
 
 /-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
@@ -132,6 +133,7 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 8, .bal x => some { s with liquidity := x }
   | 9, .u64 x => some { s with openFeeBps := x }
   | 10, .bal x => some { s with insurance := x }
+  | 11, .u64 x => some { s with maxLeverage := x }
   | _, _ => none
 
 /-- Read an `Account` field through a reference (`readRef`). -/
