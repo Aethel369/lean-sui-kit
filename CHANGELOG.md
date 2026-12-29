@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.39.0
+
+* Layer 4 call frames: new `Spec/FramePriceAccrue.lean`, `Spec/FrameMath.lean`,
+  `Spec/FrameSettle.lean` and `Spec/CallFrames.lean`. For every local-call instruction of `Spec.MoveVM`
+  (`callPnl`, `callEquity`, `callFundingRate`, `callFundingOwed`, `callFundingDelta`, `callNotional`,
+  `callPriceChecked`, `callAccrue`, `callSettleClose`), `frameFor` builds a `CallFrame` holding the actual callee
+  bytecode program, fuel and entry state; `CallFrame.run` executes it with `Spec.exec` and splices the result into
+  the caller. The `frameFor_call*` theorems prove that running the frame matches the summary `step` (`.ok m'` ↔
+  `.yield m'`, and identical errors) from the `frame_call*` callee-equivalence lemmas derived from `Spec.Perps` and
+  `Spec.SettleClose` (`priceChecked_exec`, `accrue_exec`, `pnl_exec`, `equity_exec`, `fundingRate_exec`,
+  `fundingOwed_exec`, `fundingDelta_exec`, `notional_exec`, `settleClose_exec`).
+  `Spec.CallFrames` is in `defaultTargets`; `lake build` = 60 jobs, 0 warnings. The `accrue` frame equivalence is
+  conditional on termination of `accrueProgram` (its `.ok` branch in `accrue_exec` states only a conditional).
+
 ## 0.38.0
 
 * Machine (`Spec/MoveVM.lean`): new instruction `packOpened` (6-field `Opened` event: market ID, who, size,
