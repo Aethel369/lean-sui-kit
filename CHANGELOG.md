@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.29.0
+
+* `Spec/Perps.lean`: `settleCloseModel` / `settleCloseModelMid` defined — the pure semantics of `settle_close` as the
+  nine proved tramos compute it (`size = 0` → abort 13; `owed`, `gain`, `loss`, `fee`; `vault.split(collateral)`
+  aborts `0x2000b` if `collateral > vault`; `gain > 0` join into `liquidity` with abort 8 when `gain > liquidity`;
+  `debit = u128(loss) + u128(owed)`, `pay = min(settle, debit)` joined into `liquidity`;
+  `fee_eff = min(fee, settle)` joined into `insurance`; `size` decrement on `long_size`/`short_size`; returns the
+  post state and `payout`). **Step 1 of 4 only**: the composition theorem (`settleCloseModel` ↔ `exec` of the 246
+  instructions) is not proved yet, so `Ins.callSettleClose` still uses the `M.payout` abstraction.
+
 ## 0.28.0
 
 * `Spec/Perps.lean`: `closeProgram` / `close_exec` — `close` (17 instructions): `price_checked` (via
