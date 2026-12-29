@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.33.0
+
+* Machine (`Spec/MoveVM.lean`): new instructions `coinValue` (consumes `&Coin<SUI>` → `u64`), `coinIntoBalance`
+  (`coin amt` → `bal amt`), `packAccount` (packs `size,is_long,entry_price,collateral,funding_entry` into
+  `.acctNew`), `tableAdd` (installs `.acctNew` into the accounts table, sets `acct`/`acctPresent`); new operands
+  `coinRef`/`acctNew`; `immBorrowLoc` on `.coin` yields a `coinRef`.
+* `Spec/Deposit.lean` (new, in `defaultTargets`): **`deposit` (61 instructions) refined end-to-end**, unconditional:
+  `depositProgram` / `deposit_exec` against `depositModel` — `coin::value`, `amount > 0` (abort 1), `sender`,
+  `table::contains`; present account: `borrow_mut`, collateral `Add` (overflow → `arithmeticOverflow`),
+  `writeRef`; absent account: `Pack Account`, `table::add`; `vault` join via `coin::into_balance` +
+  `balance::join` (overflow → `arithmeticOverflow`), `object::id<Market>`, `Pack Deposited`,
+  `event::emit`; final state sets `mkt.vault`, `acct`, `acctPresent = true`, `pc = 60`, empty stack.
+* `lakefile.toml`: `Spec.Deposit` added to `defaultTargets`. `lake build` = 42 jobs, 0 warnings (Perps 429 s,
+  SettleClose 87 s); `lake build lskTool` = 51 jobs, 0 warnings; `lake exe lskTool test` 20/20.
+  Axioms of `deposit_exec`: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.32.0
 
 * Machine (`Spec/MoveVM.lean`): `MarketState` gains `lpSupply` (12), `mmrBps` (13), `maxSize` (14) and `paused`

@@ -71,6 +71,10 @@ inductive Ins where
   | emitClosed
   | packClosed
   | packWithdrawn
+  | packAccount
+  | tableAdd
+  | coinValue
+  | coinIntoBalance
   | coinTake
   | callSettleClose
   | callNotional
@@ -108,6 +112,8 @@ inductive Operand where
   | bal (amt : UInt64)
   | balLocRef (i : Nat)
   | coin (amt : UInt64)
+  | coinRef (amt : UInt64)
+  | acctNew (a : AccountState)
   | shareRef
   | shareField (k : Nat)
   | uid
@@ -318,6 +324,7 @@ def step (code : List Ins) (m : M) : Step :=
       | some .acctVal => .yield { m with stack := .acctRef :: m.stack, pc := m.pc + 1 }
       | some (.bal _) => .yield { m with stack := .balLocRef i :: m.stack, pc := m.pc + 1 }
       | some (.feedVal _ _ _) => .yield { m with stack := .feedRef :: m.stack, pc := m.pc + 1 }
+      | some (.coin amt) => .yield { m with stack := .coinRef amt :: m.stack, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .balSplitField k =>
       match m.stack with
@@ -395,6 +402,28 @@ def step (code : List Ins) (m : M) : Step :=
       -- `Pack[9](Withdrawn)`: the event value from `id, who, amount` as an opaque token.
       match m.stack with
       | .u64 _ :: .addr :: .addr :: t => .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .coinValue =>
+      -- `Call coin::value<SUI>(&Coin<SUI>): u64` on a coin reference.
+      match m.stack with
+      | .coinRef amt :: t => .yield { m with stack := .u64 amt :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .coinIntoBalance =>
+      -- `Call coin::into_balance<SUI>(Coin<SUI>): Balance<SUI>`: the coin becomes a balance of the same amount.
+      match m.stack with
+      | .coin amt :: t => .yield { m with stack := .bal amt :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packAccount =>
+      -- `Pack[1](Account)` from `size, is_long, entry_price, collateral, funding_entry` (top = funding_entry).
+      match m.stack with
+      | .u128 fe :: .u64 coll :: .u64 entry :: .bool isLong :: .u64 size :: t =>
+        .yield { m with stack := .acctNew { size := size, isLong := isLong, entryPrice := entry, collateral := coll, fundingEntry := fe } :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .tableAdd =>
+      -- `Call table::add<address, Account>(&mut Table, address, Account)`: installs the account.
+      match m.stack with
+      | .acctNew a :: .addr :: .marketField 6 :: t =>
+        .yield { m with stack := t, acct := a, acctPresent := true, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .coinTake =>
       -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.vault` (field 7).
