@@ -67,6 +67,7 @@ inductive Ins where
   | packClosed
   | packWithdrawn
   | coinTake
+  | callSettleClose
   | callNotional
   | castU128
   | castU64
@@ -169,6 +170,8 @@ structure M where
   acctPresent : Bool := true
   /-- The `Account` stored at `who` in the `Market`'s `accounts` table. -/
   acct : AccountState := {}
+  /-- The `Coin<SUI>` amount a framework call such as `settle_close` returns (abstraction for `Ins.callSettleClose`). -/
+  payout : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 inductive Step where
@@ -447,6 +450,14 @@ def step (code : List Ins) (m : M) : Step :=
         match accrueModel m.mkt price now with
         | .ok s' => .yield { m with stack := t, mkt := s', pc := m.pc + 1 }
         | .error e => .err e
+      | _ => .err (.moveAbort 0x20002)
+    | .callSettleClose =>
+      -- `Call settle_close(&mut Market, address, u64, &mut TxContext): Coin<SUI>`: pops the four arguments and
+      -- returns `m.payout`. Its effect on the `Market`/`Account` (the nine proved tramos of `settle_close`) is
+      -- not composed into this arm yet.
+      match m.stack with
+      | .ctxRef :: .u64 _ :: .addr :: .marketRef :: t =>
+        .yield { m with stack := .coin m.payout :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .callSender =>
       -- `Call tx_context::sender(&TxContext): address`: the caller's address, an abstract `.addr`.

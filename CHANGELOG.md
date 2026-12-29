@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.28.0
+
+* `Spec/Perps.lean`: `closeProgram` / `close_exec` — `close` (17 instructions): `price_checked` (via
+  `Ins.callPriceChecked`, whose equivalence with `priceCheckedProgram` is `callPriceChecked_refines`), `price` into
+  local 4, `accrue` at `clock::timestamp_ms` (via `Ins.callAccrue`/`accrueModel`), `tx_context::sender`
+  (`FreezeRef` + `Ins.callSender`), `settle_close(&mut Market, who, price, ctx)` and `Ret`. Postcondition (fresh feed,
+  `accrueModel s p now = .ok s'`): `pc = 16`, stack `[.coin pay]`, `mkt = s'`, `acct` unchanged, locals 0–4 consumed.
+  Axioms: `[propext, Classical.choice, Quot.sound]`; 0 warnings.
+* Machine: `Ins.callSettleClose` (pops `.ctxRef :: .u64 :: .addr :: .marketRef` and pushes `.coin m.payout`) and the
+  field `M.payout : UInt64`. **Documented limitation**: the arm abstracts the callee — the effect of the 246
+  instructions of `settle_close` on `mkt`/`acct` (and the real payout value) is not composed into it yet; the nine
+  `settleClose*` tramos are proved individually.
+
 ## 0.27.0
 
 * `Spec/Perps.lean`: `callPriceChecked_refines` — the machine arm `Ins.callPriceChecked` is formally equivalent to

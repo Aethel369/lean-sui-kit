@@ -1640,4 +1640,39 @@ theorem callPriceChecked_refines (m : M) (t : List Operand) (p ts ma : UInt64)
       simp (config := { maxSteps := 4000000 }) only [step, List.getElem?_cons_zero, List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd, hpc, hst, hf, hpF, hfrF, decide_true,
         decide_false, eq_self_iff_true, ite_true, ite_false, Bool.false_eq_true, Bool.not_true]
 
+/-- `close` (17 instructions): `price_checked`, `price` (local 4), `accrue` at `clock::timestamp_ms`,
+`tx_context::sender`, and `settle_close(&mut Market, who, price, ctx)` whose result is returned. Index 16 is `Ret`. -/
+def closeProgram : List Ins :=
+  [.moveLoc 1, .copyLoc 2, .callPriceChecked, .stLoc 4,
+   .copyLoc 0, .copyLoc 4, .moveLoc 2, .callTsMs, .callAccrue,
+   .moveLoc 0, .copyLoc 3, .freezeRef, .callSender,
+   .moveLoc 4, .moveLoc 3, .callSettleClose,
+   .ret]
+
+def closeInit (s : MarketState) (a : AccountState) (p ts ma now pay : UInt64) : M :=
+  { pc := 0, locals := [.marketRef, .feedRef, .clockRef, .ctxRef, .uninit], stack := [], obj := [],
+    feed := [p, ts, ma], now := now, mkt := s, acct := a, payout := pay }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+/-- `close`: with a fresh feed and `accrueModel s p now = .ok s'`, the 17 instructions end at `pc = 16` (the `Ret`)
+with the callee's `Coin<SUI>` on the stack and the market in the post-`accrue` state `s'`. The effect of
+`settle_close` itself on `mkt`/`acct` is abstracted by `Ins.callSettleClose` (documented limitation). -/
+theorem close_exec (s s' : MarketState) (a : AccountState) (p ts ma now pay : UInt64)
+    (hp : p ≠ 0) (hts : ts ≤ now) (hage : now - ts ≤ ma)
+    (hacc : accrueModel s p now = .ok s') :
+    match exec closeProgram 30 (closeInit s a p ts ma now pay) with
+    | .ok m => m.pc = 16 ∧ m.stack = [.coin pay] ∧ m.mkt = s' ∧ m.acct = a ∧
+        m.locals[0]? = some .uninit ∧ m.locals[1]? = some .uninit ∧ m.locals[2]? = some .uninit ∧
+        m.locals[3]? = some .uninit ∧ m.locals[4]? = some .uninit
+    | .err _ => False := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr (fun h0 => hp h0)
+  have hfr : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true ⟨hts, hage⟩
+  simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
+    hpF, hfr, hacc, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false, Bool.false_eq_true,
+    Bool.not_true, Bool.not_false]
+  simp (config := { maxSteps := 4000000 })
+
 end Spec
