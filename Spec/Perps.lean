@@ -371,12 +371,6 @@ def equityInit (coll size entry price owed : UInt64) (isLong : Bool) : M :=
       .uninit, .uninit, .uninit],
     stack := [], obj := [] }
 
-/-- The value `equity_of` returns: `collateral + gain - loss - funding`, floored at 0. -/
-def equityModel (coll size entry price owed : UInt64) (isLong : Bool) : UInt64 :=
-  if U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
-      ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed) then 0
-  else (U128.sub (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong)))
-        (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed))).toU64
 
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 6000000 in

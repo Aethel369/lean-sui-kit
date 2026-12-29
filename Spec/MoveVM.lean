@@ -43,6 +43,7 @@ inductive Ins where
   | ldConst128 (v : U128)
   | ldU128 (v : U128)
   | callPnl
+  | callEquity
   | freezeRef
   | callTsMs
   | callPriceChecked
@@ -255,6 +256,12 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .bool isLong :: .u64 price :: .u64 entry :: .u64 size :: t =>
         .yield { m with stack := .u64 (pnlResult size entry price isLong) :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callEquity =>
+      -- `Call equity_of(collateral, size, entry_price, is_long, price, owed)`: the model proved by `equity_exec`.
+      match m.stack with
+      | .u64 owed :: .u64 price :: .bool isLong :: .u64 entry :: .u64 size :: .u64 coll :: t =>
+        .yield { m with stack := .u64 (equityModel coll size entry price owed isLong) :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .castU128 =>
       match m.stack with

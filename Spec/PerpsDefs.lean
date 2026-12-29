@@ -192,4 +192,11 @@ def settleCloseModel (s : MarketState) (a : AccountState) (price : UInt64) :
 def settleCloseAcct (a : AccountState) : AccountState :=
   { a with size := 0, entryPrice := 0, collateral := 0, fundingEntry := 0 }
 
+/-- The value `equity_of` returns: `collateral + gain - loss - funding`, floored at 0. -/
+def equityModel (coll size entry price owed : UInt64) (isLong : Bool) : UInt64 :=
+  if U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong))
+      ≤ U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed) then 0
+  else (U128.sub (U128.add (U128.ofU64 coll) (U128.ofU64 (pnlResult size entry price isLong)))
+        (U128.add (U128.ofU64 (pnlResult size price entry isLong)) (U128.ofU64 owed))).toU64
+
 end Spec
