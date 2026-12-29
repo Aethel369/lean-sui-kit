@@ -311,6 +311,7 @@ def liquidateInit (s : MarketState) (a : AccountState) (present : Bool) (p ts ma
       .uninit, .uninit, .uninit, .uninit, .uninit, .uninit],
     stack := [], obj := [], mkt := s, acct := a, acctPresent := present, feed := [p, ts, ma], now := now }
 
+set_option linter.unusedSimpArgs false in
 /-- `liquidate`: the model of the 290 instructions. `price_checked` (abort 3/2), `accrueModel`, account presence
 (abort 5), `size > 0` (abort 13), owed, equity, notional, the MMR guard (abort 10), bounty = min(raw, equity),
 gain/loss (pnl), vault split of collateral, optional liquidity split/join for a gain (abort 8 if insolvent),
@@ -411,5 +412,51 @@ def liquidateModel (s : MarketState) (a : AccountState) (present : Bool) (p ts m
                   else if ¬ a.isLong ∧ sV4.shortSize < a.size then .error .arithmeticOverflow
                   else .ok (fin, settleCloseAcct a, settle2 - bounty)
   else .error (.moveAbort 2)
+
+/-! ## Leading error branches of `liquidate_exec` -/
+
+set_option linter.unusedSimpArgs false in
+theorem liquidate_abort3 (s : MarketState) (a : AccountState) (present : Bool)
+    (ts ma now : UInt64) :
+    exec liquidateProgram 130 (liquidateInit s a present 0 ts ma now) = .err (.moveAbort 3) := by
+  simp (config := { maxSteps := 200000 }) only [exec, liquidateProgram, liquidateInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, eq_self_iff_true, decide_true, decide_false, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem liquidate_abort2 (s : MarketState) (a : AccountState) (present : Bool)
+    (p ts ma now : UInt64) (hp : p ≠ 0) (hfr : ¬ (ts ≤ now ∧ now - ts ≤ ma)) :
+    exec liquidateProgram 130 (liquidateInit s a present p ts ma now) = .err (.moveAbort 2) := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+  have hfrF : decide (ts ≤ now ∧ now - ts ≤ ma) = false := decide_eq_false_iff_not.mpr hfr
+  simp (config := { maxSteps := 200000 }) only [exec, liquidateProgram, liquidateInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, eq_self_iff_true, List.getD_cons_succ, hpF, hfrF, decide_true, decide_false, Bool.not_false, Bool.false_eq_true,
+    ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem liquidate_accrue_err (s : MarketState) (a : AccountState) (present : Bool)
+    (p ts ma now : UInt64) (e : Err) (hp : p ≠ 0)
+    (hfr : ts ≤ now ∧ now - ts ≤ ma) (hacc : accrueModel s p now = .error e) :
+    exec liquidateProgram 130 (liquidateInit s a present p ts ma now) = .err e := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+  have hfrT : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true hfr
+  simp (config := { maxSteps := 200000 }) only [exec, liquidateProgram, liquidateInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, eq_self_iff_true, List.getD_cons_succ, hpF, hfrT, hacc, decide_true, decide_false, Bool.not_false, Bool.false_eq_true,
+    ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem liquidate_absent_abort5 (s s1 : MarketState) (a : AccountState)
+    (p ts ma now : UInt64) (hp : p ≠ 0) (hfr : ts ≤ now ∧ now - ts ≤ ma)
+    (hacc : accrueModel s p now = .ok s1) :
+    exec liquidateProgram 130 (liquidateInit s a false p ts ma now) = .err (.moveAbort 5) := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+  have hfrT : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true hfr
+  simp (config := { maxSteps := 300000 }) only [exec, liquidateProgram, liquidateInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, eq_self_iff_true, List.getD_cons_succ, hpF, hfrT, hacc, decide_true, decide_false, Bool.not_false, Bool.false_eq_true,
+    ite_true, ite_false, Nat.reduceAdd]
+
 
 end Spec
