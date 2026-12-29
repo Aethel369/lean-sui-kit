@@ -1467,4 +1467,140 @@ theorem withdrawPay_exec (s : MarketState) (a : AccountState) (kept : UInt64) (l
       Bool.not_true, Bool.not_false, Nat.reduceAdd]
     simp (config := { maxSteps := 4000000 })
 
+
+/-- `kept = free - amount` in `withdraw` (instructions 104–107). -/
+def withdrawKept (free amount : UInt64) : UInt64 := free - amount
+
+/-- The `u128` product `kept * max_leverage` the `Mul` arm computes. -/
+def withdrawLeveraged (s : MarketState) (kept : UInt64) : U128 :=
+  U128.mul (U128.ofU64 kept) (U128.ofU64 s.maxLeverage)
+
+/-- `withdraw` instructions 98–103: the `amount > free` path, which drops `market` and `ctx` and aborts 6. -/
+def withdrawAbort6Program : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .moveLoc 0, .pop, .moveLoc 4, .pop, .ldU64 6, .abort 6]
+
+set_option linter.unusedSimpArgs false in
+theorem withdrawAbort6_exec (s : MarketState) :
+    exec withdrawAbort6Program 10
+        { pc := 98, locals := [.marketRef, .uninit, .uninit, .uninit, .ctxRef], stack := [], obj := [], mkt := s }
+      = .err (.moveAbort 6) := by
+  simp [exec, withdrawAbort6Program, step]
+
+/-- `withdraw` instructions 104–134: `kept = free - amount` (local 10), the `size > 0` test, and the leverage check
+`notional_of(size, price) ≤ kept * max_leverage` (`Mul` on `u128` with its overflow check, `Le`, `Abort 12`).
+Exit `pc = 135` when the check passes or the size is 0. -/
+def withdrawKeptProgram : List Ins :=
+  [.ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret, .ret,
+   .moveLoc 9, .copyLoc 2, .sub, .stLoc 10,
+   .immBorrowLoc 15, .immBorrowField 0, .readRef, .ldU64 0, .gt, .brFalse 135,
+   .immBorrowLoc 15, .immBorrowField 0, .readRef, .moveLoc 14, .callNotional,
+   .copyLoc 10, .castU128, .copyLoc 0, .immBorrowField 11, .readRef, .castU128, .mul, .le, .brFalse 129, .branch 135,
+   .moveLoc 0, .pop, .moveLoc 4, .pop, .ldU64 12, .abort 12,
+   .ret]
+
+def withdrawKeptInit (s : MarketState) (a : AccountState) (amount free p : UInt64) : M :=
+  { pc := 104,
+    locals := [.marketRef, .uninit, .u64 amount, .uninit, .ctxRef, .uninit, .uninit, .uninit, .uninit,
+      .u64 free, .uninit, .uninit, .uninit, .uninit, .u64 p, .acctVal],
+    stack := [], obj := [], mkt := s, acct := a }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem withdrawKept_exec (s : MarketState) (a : AccountState) (amount free p : UInt64)
+    (hle : amount ≤ free)
+    (hmul : U128.ofU64 (withdrawKept free amount) = 0 ∨
+      U128.div (U128.mul (U128.ofU64 (withdrawKept free amount)) (U128.ofU64 s.maxLeverage))
+        (U128.ofU64 (withdrawKept free amount)) = U128.ofU64 s.maxLeverage) :
+    match exec withdrawKeptProgram 60 (withdrawKeptInit s a amount free p) with
+    | .ok m => m.pc = 135 ∧ m.stack = [] ∧ m.mkt = s ∧
+        m.locals[10]? = some (.u64 (withdrawKept free amount)) ∧
+        (decide ((0 : UInt64) < a.size) = false ∨
+          (decide ((0 : UInt64) < a.size) = true ∧
+            decide (notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount)) = true))
+    | .err e => decide ((0 : UInt64) < a.size) = true ∧
+        decide (notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount)) = false ∧
+        e = .moveAbort 12 := by
+  have hsubn : ¬ (free < amount) := by
+    intro h
+    have h1 := UInt64.le_iff_toNat_le.mp hle
+    rw [UInt64.lt_iff_toNat_lt] at h
+    omega
+  have hwk : free - amount = withdrawKept free amount := rfl
+  have hlev : U128.mul (U128.ofU64 (withdrawKept free amount)) (U128.ofU64 s.maxLeverage) =
+      withdrawLeveraged s (withdrawKept free amount) := rfl
+  cases hs : decide ((0 : UInt64) < a.size) with
+  | false =>
+    simp (config := { maxSteps := 6000000 }) only [exec, withdrawKeptProgram, withdrawKeptInit, step,
+      MarketState.read, AccountState.read, hwk, hlev,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hs, ite_eq_right hsubn, decide_true, decide_false, ite_true, ite_false, eq_self_iff_true,
+      Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+    simp (config := { maxSteps := 4000000 })
+  | true =>
+    by_cases hk : U128.ofU64 (withdrawKept free amount) = 0
+    ·
+      have hmul0 : U128.mul (U128.ofU64 (withdrawKept free amount)) (U128.ofU64 s.maxLeverage) = 0 := by
+        rw [hk]; unfold U128.mul; simp [U128.ofNat]
+      cases hl : decide (notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount)) with
+      | true =>
+        have hleP : notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount) :=
+          of_decide_eq_true hl
+        have hlev0 : withdrawLeveraged s (withdrawKept free amount) = 0 := by
+          unfold withdrawLeveraged; exact hmul0
+        have h1 : (notionalResult a.size p).val ≤ (withdrawLeveraged s (withdrawKept free amount)).val :=
+          Fin.le_def.mp hleP
+        have h2 : (notionalResult a.size p).val ≤ 0 := by rw [hlev0] at h1; simpa using h1
+        have hz : notionalResult a.size p = 0 := Fin.ext (Nat.le_zero.mp h2)
+        have h0B : decide (notionalResult a.size p ≤ (0 : U128)) = true :=
+          decide_eq_true (by rw [hz]; simp)
+        simp (config := { maxSteps := 6000000 }) only [exec, withdrawKeptProgram, withdrawKeptInit, step,
+          MarketState.read, AccountState.read, hwk, hlev,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          hs, hk, hmul0, hl, hlev0, h0B, ite_eq_right hsubn, decide_true, decide_false,
+          ite_true, ite_false, eq_self_iff_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+          Nat.reduceAdd]
+        simp (config := { maxSteps := 4000000 })
+      | false =>
+        have hnP : ¬ (notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount)) :=
+          of_decide_eq_false hl
+        have hlev0 : withdrawLeveraged s (withdrawKept free amount) = 0 := by
+          unfold withdrawLeveraged; exact hmul0
+        have hnleV : ¬ (notionalResult a.size p).val ≤ (withdrawLeveraged s (withdrawKept free amount)).val :=
+          fun h => hnP (Fin.le_def.mpr h)
+        have h2 : ¬ (notionalResult a.size p).val ≤ 0 := by rw [hlev0] at hnleV; exact hnleV
+        have h0B : decide (notionalResult a.size p ≤ (0 : U128)) = false :=
+          decide_eq_false_iff_not.mpr (fun h => h2 (Fin.le_def.mp h))
+        simp (config := { maxSteps := 6000000 }) only [exec, withdrawKeptProgram, withdrawKeptInit, step,
+          MarketState.read, AccountState.read, hwk, hlev,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          hs, hk, hmul0, hl, hlev0, h0B, ite_eq_right hsubn, decide_true, decide_false,
+          ite_true, ite_false, eq_self_iff_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+          Nat.reduceAdd]
+        simp (config := { maxSteps := 4000000 })
+    ·
+      have hdiv : U128.div (withdrawLeveraged s (withdrawKept free amount))
+            (U128.ofU64 (withdrawKept free amount)) = U128.ofU64 s.maxLeverage := by
+        unfold withdrawLeveraged
+        rcases hmul with h | h
+        · exact absurd h hk
+        · exact h
+      cases hl : decide (notionalResult a.size p ≤ withdrawLeveraged s (withdrawKept free amount)) with
+      | true =>
+        simp (config := { maxSteps := 6000000 }) only [exec, withdrawKeptProgram, withdrawKeptInit, step,
+          MarketState.read, AccountState.read, hwk, hlev,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          hs, hk, hdiv, hl, ite_eq_right hk, ite_eq_left hdiv, ite_eq_right hsubn, decide_true, decide_false,
+          ite_true, ite_false, eq_self_iff_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+          Nat.reduceAdd]
+        simp (config := { maxSteps := 4000000 })
+      | false =>
+        simp (config := { maxSteps := 6000000 }) only [exec, withdrawKeptProgram, withdrawKeptInit, step,
+          MarketState.read, AccountState.read, hwk, hlev,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          hs, hk, hdiv, hl, ite_eq_right hk, ite_eq_left hdiv, ite_eq_right hsubn, decide_true, decide_false,
+          ite_true, ite_false, eq_self_iff_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+          Nat.reduceAdd]
+        simp (config := { maxSteps := 4000000 })
+
 end Spec

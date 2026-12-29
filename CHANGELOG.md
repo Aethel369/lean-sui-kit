@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.26.0
+
+* `Spec/Perps.lean`: `withdrawAbort6Program` / `withdrawAbort6_exec` (98–103: the `amount > free` path drops `market`
+  and `ctx` and aborts 6) and `withdrawKeptProgram` / `withdrawKept_exec` (104–134: `kept = free - amount` into
+  local 10, the `size > 0` test, `notional_of(size, price) ≤ kept * max_leverage` with the `Mul` u128 overflow check,
+  `Le`, `Abort 12`; exits `pc = 135` or `.moveAbort 12`). Models `withdrawKept`, `withdrawLeveraged`. Postcondition:
+  `pc = 135`, empty stack, `mkt` unchanged, `locals[10]? = some (.u64 (withdrawKept free amount))`, and the
+  `size = 0` / leverage-ok / leverage-bad split. Axioms: `[propext, Classical.choice, Quot.sound]`.
+  **`withdraw` is now bytecode-refined in full (172/172 instructions).**
+* Proof note: the `brFalse` over `decide (notional ≤ 0)` lands in the instruction index; the rewrite only goes through
+  once every subterm is kept in its definitional form — `hlev : U128.mul ... = withdrawLeveraged ...` (instead of
+  unfolding `withdrawLeveraged` under `decide`, which changes the `Decidable` instance) plus `hwk`, `ite_eq_left hdiv`,
+  `ite_eq_right hk`, and `h0B` built at `Fin.val`/`Nat` level for the `kept = 0` branch.
+
 ## 0.25.0
 
 * `Spec/PerpsDefs.lean` + `Spec/MoveVM.lean`: `MarketState.maxLeverage` (field 11, `Market.max_leverage`) added to the
