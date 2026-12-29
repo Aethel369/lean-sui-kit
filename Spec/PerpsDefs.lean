@@ -125,4 +125,63 @@ def accrueModel (s : MarketState) (price now : UInt64) : Except Err MarketState 
   else .ok s
 
 
+/-- `acc_now`: the funding accumulator of the account's side. -/
+def settleAccNow (s : MarketState) (a : AccountState) : U128 :=
+  if a.isLong then s.fundingLong else s.fundingShort
+
+def settleCloseModelTail (s : MarketState) (a : AccountState) (feeEff settle1 : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  if s.insurance + feeEff < s.insurance then .error .arithmeticOverflow
+  else
+    let s2 : MarketState := if feeEff = 0 then s else { s with insurance := s.insurance + feeEff }
+    let settle2 : UInt64 := settle1 - feeEff
+    if a.isLong then
+      if s2.longSize < a.size then .error .arithmeticOverflow
+      else .ok ({ s2 with longSize := s2.longSize - a.size }, settle2)
+    else
+      if s2.shortSize < a.size then .error .arithmeticOverflow
+      else .ok ({ s2 with shortSize := s2.shortSize - a.size }, settle2)
+
+def settleCloseModelAfterPay (s : MarketState) (a : AccountState) (_owed _loss fee settle pay : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  if s.liquidity + pay < s.liquidity then .error .arithmeticOverflow
+  else
+    let s1 : MarketState := if pay = 0 then s else { s with liquidity := s.liquidity + pay }
+    let settle1 : UInt64 := settle - pay
+    let feeEff : UInt64 := if settle1 < fee then settle1 else fee
+    settleCloseModelTail s1 a feeEff settle1
+
+def settleCloseModelMid (s : MarketState) (a : AccountState) (owed loss fee settle : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  let debit : U128 := U128.add (U128.ofU64 loss) (U128.ofU64 owed)
+  let pay : UInt64 := if U128.ofU64 settle < debit then settle else debit.toU64
+  settleCloseModelAfterPay s a owed loss fee settle pay
+
+def settleCloseModelAfterSize (s : MarketState) (a : AccountState) (price : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  let accNow := settleAccNow s a
+  let owed := fundingOwedResult a.size accNow a.fundingEntry
+  let gain := pnlResult a.size a.entryPrice price a.isLong
+  let loss := pnlResult a.size price a.entryPrice a.isLong
+  let notl := notionalResult a.size price
+  let prod := U128.mul notl (U128.ofU64 s.openFeeBps)
+  if notl ≠ 0 ∧ U128.div prod notl ≠ U128.ofU64 s.openFeeBps then .error .arithmeticOverflow
+  else
+    let fee := (U128.div prod (U128.ofNat 10000)).toU64
+    if s.vault < a.collateral then .error (.moveAbort 0x2000b)
+    else
+      let s1 : MarketState := { s with vault := s.vault - a.collateral }
+      if gain = 0 then settleCloseModelMid s1 a owed loss fee a.collateral
+      else if s1.liquidity < gain then .error (.moveAbort 8)
+      else if a.collateral + gain < a.collateral then .error .arithmeticOverflow
+      else settleCloseModelMid { s1 with liquidity := s1.liquidity - gain } a owed loss fee
+        (a.collateral + gain)
+
+def settleCloseModel (s : MarketState) (a : AccountState) (price : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  if a.size = 0 then .error (.moveAbort 13) else settleCloseModelAfterSize s a price
+
+def settleCloseAcct (a : AccountState) : AccountState :=
+  { a with size := 0, entryPrice := 0, collateral := 0, fundingEntry := 0 }
+
 end Spec

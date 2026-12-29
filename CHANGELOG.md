@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.30.0
+
+* `Spec/SettleClose.lean`: **`settle_close` (246 instructions) composed** — `settleCloseProgram` is the contiguous
+  0–245 bytecode built from the nine proved tramos; a small-step `runN` plus `RunOutcome`/`ExecOutcome` compose the
+  stage transitions (guard 0–30, calc 31–78, fee 79–99, gain 100–123, pay 124–142, join 143–155, fee_eff 156–168,
+  size 169–204, finish 205–245) into `settleClose_exec`: for `a.size > 0`, `exec settleCloseProgram 246 (scEntry s a true price)`
+  returns exactly `settleCloseModel s a price` — the same ok state + payout (with the `Account` zeroed:
+  `settleCloseAcct`) or the same abort/overflow. `settleClose_absent` covers the missing-account abort 5.
+  All 11 error branches are proved (aborts 13/8/`0x2000b`/5 and the four `arithmeticOverflow` paths: u128 fee mul,
+  liquidity join, `insurance` join, `long_size`/`short_size` sub). Axioms: `[propext, Classical.choice, Quot.sound]`;
+  0 warnings.
+* `Spec/PerpsDefs.lean`: `settleCloseModel` (plus `settleCloseModelAfterSize`, `settleCloseModelMid`,
+  `settleCloseModelAfterPay`, `settleCloseModelTail`) and `settleCloseAcct` moved here and extended with the u128
+  fee-multiplication overflow check (`notl ≠ 0 ∧ div (mul notl b) notl ≠ b → arithmeticOverflow`), matching the
+  `Mul` instruction at pc 88; `settleAccNow` moved here too.
+* `Spec/MoveVM.lean`: `Ins.callSettleClose` now applies `settleCloseModel m.mkt m.acct price` and updates
+  `mkt`/`acct` (`settleCloseAcct`) with the real `Coin<SUI>` payout; the `M.payout` abstraction field is removed.
+* `Spec/Perps.lean`: `close_exec` updated — with `accrueModel s p now = .ok s'`, `close` ends with the model's
+  `mkt'`, `settleCloseAcct a`, and `[.coin pay]` (or the model's error), closing the 0.28.0 limitation.
+
 ## 0.29.0
 
 * `Spec/Perps.lean`: `settleCloseModel` / `settleCloseModelMid` defined — the pure semantics of `settle_close` as the
