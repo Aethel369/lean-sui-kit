@@ -1603,4 +1603,41 @@ theorem withdrawKept_exec (s : MarketState) (a : AccountState) (amount free p : 
           Nat.reduceAdd]
         simp (config := { maxSteps := 4000000 })
 
+
+set_option linter.unusedSimpArgs false in
+/-- The machine arm `Ins.callPriceChecked` computes the same thing as the 46 instructions of
+`priceCheckedProgram`: on `pc = 0`, stack `.clockRef :: .feedRef :: t` and `feed = [p, ts, ma]`, one step of the
+arm yields the state the bytecode yields (stack `r.stack ++ t`, `pc = 1`) or aborts with the same error. -/
+theorem callPriceChecked_refines (m : M) (t : List Operand) (p ts ma : UInt64)
+    (hpc : m.pc = 0) (hst : m.stack = .clockRef :: .feedRef :: t) (hf : m.feed = [p, ts, ma]) :
+    match exec priceCheckedProgram 46 (priceCheckedInit p ts ma m.now) with
+    | .ok r => step [Ins.callPriceChecked] m = .yield { m with stack := r.stack ++ t, pc := 1 }
+    | .err e => step [Ins.callPriceChecked] m = .err e := by
+  cases hres : exec priceCheckedProgram 46 (priceCheckedInit p ts ma m.now) with
+  | ok r =>
+    have h := priceChecked_exec p ts ma m.now
+    rw [hres] at h
+    obtain ⟨hstack, -, hOK⟩ := h
+    unfold priceCheckedOK at hOK
+    obtain ⟨hp, hts, hage⟩ := hOK
+    have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr (fun h0 => hp h0)
+    have hfr : decide (ts ≤ m.now ∧ m.now - ts ≤ ma) = true := decide_eq_true ⟨hts, hage⟩
+    simp (config := { maxSteps := 4000000 }) only [step, List.getElem?_cons_zero, List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd, hpc, hst, hf, hstack, hpF, hfr, decide_true,
+      decide_false, eq_self_iff_true, ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false]
+  | err e =>
+    have h := priceChecked_exec p ts ma m.now
+    rw [hres] at h
+    rcases h with ⟨hp0, rfl⟩ | ⟨hp, hstale, rfl⟩
+    · have hpT : decide (p = 0) = true := decide_eq_true hp0
+      simp (config := { maxSteps := 4000000 }) only [step, List.getElem?_cons_zero, List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd, hpc, hst, hf, hpT, decide_true, eq_self_iff_true, ite_true]
+    · have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+      have hfrF : decide (ts ≤ m.now ∧ m.now - ts ≤ ma) = false := by
+        refine decide_eq_false_iff_not.mpr ?_
+        rintro ⟨h1, h2⟩
+        rcases hstale with hs | ha
+        · exact hs h1
+        · exact ha h2
+      simp (config := { maxSteps := 4000000 }) only [step, List.getElem?_cons_zero, List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd, hpc, hst, hf, hpF, hfrF, decide_true,
+        decide_false, eq_self_iff_true, ite_true, ite_false, Bool.false_eq_true, Bool.not_true]
+
 end Spec

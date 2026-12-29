@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.27.0
+
+* `Spec/Perps.lean`: `callPriceChecked_refines` — the machine arm `Ins.callPriceChecked` is formally equivalent to
+  the 46-instruction bytecode `priceCheckedProgram`: for any `m` with `pc = 0`, stack `.clockRef :: .feedRef :: t`
+  and `feed = [p, ts, ma]`, one step of the arm returns exactly the bytecode's outcome (`ok r` → yield with
+  `stack := r.stack ++ t`, `pc = 1`; `err e` → the same `.err e`, covering abort 3 for `p = 0` and abort 2 for a
+  stale/future timestamp). Proof by cases on `priceChecked_exec`. Axioms: `[propext, Classical.choice, Quot.sound]`;
+  0 warnings. The modeling note from 0.22.0 is closed.
+
 ## 0.26.0
 
 * `Spec/Perps.lean`: `withdrawAbort6Program` / `withdrawAbort6_exec` (98–103: the `amount > free` path drops `market`
