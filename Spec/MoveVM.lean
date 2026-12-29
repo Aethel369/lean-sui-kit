@@ -75,6 +75,9 @@ inductive Ins where
   | tableAdd
   | packLiquidityAdded
   | packLpShare
+  | unpackLpShare
+  | objectDelete
+  | coinTakeLiq
   | coinValue
   | coinIntoBalance
   | coinTake
@@ -439,6 +442,30 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .u64 sh :: .addr :: .uid :: t =>
         .yield { m with stack := .lpVal sh :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .unpackLpShare =>
+      -- `Unpack[2](LpShare)` into `shares` (top), `market` (address) and `id` (UID).
+      match m.stack with
+      | .lpVal sh :: t =>
+        .yield { m with stack := .u64 sh :: .addr :: .uid :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .objectDelete =>
+      -- `Call object::delete(UID)`: drops the UID value.
+      match m.stack with
+      | .uid :: t => .yield { m with stack := t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .coinTakeLiq =>
+      -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.liquidity` (field 8).
+      match m.stack with
+      | .ctxRef :: .u64 amt :: .marketField 8 :: t =>
+        match m.mkt.balOf 8 with
+        | some v =>
+          if decide (amt ≤ v) then
+            match m.mkt.setBal 8 (v - amt) with
+            | some s' => .yield { m with stack := .coin amt :: t, mkt := s', pc := m.pc + 1 }
+            | none => .err (.moveAbort 0x2000b)
+          else .err (.moveAbort 0x2000b)
+        | none => .err (.moveAbort 0x2000b)
       | _ => .err (.moveAbort 0x20002)
     | .coinTake =>
       -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.vault` (field 7).

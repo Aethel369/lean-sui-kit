@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.35.0
+
+* Machine (`Spec/MoveVM.lean`): new instructions `unpackLpShare` (unpacks `.lpVal shares` into `shares`, market
+  address, UID), `objectDelete` (drops a UID), `coinTakeLiq` (`coin::take<SUI>` on `Market.liquidity`, Spec field 8).
+* `Spec/RemoveLiquidity.lean` (new, in `defaultTargets`): **`remove_liquidity` (95 instructions) refined
+  end-to-end**: `removeLiquidityProgram` / `remove_liquidity_exec` against `removeLiquidityModel` —
+  `Unpack LpShare`, market id equality via the abstract bit `M.senderIsAdmin` (parameter `rightMarket`: false →
+  abort 15), guards `shares > 0` and `shares ≤ lp_supply` (abort 9), `total = liquidity.value()`, payout
+  `shares * total / lp_supply` in u128 (`mul` overflow check by `U128.div_mul_ofU64_of_ne`, div-by-zero
+  `lp_supply = 0` unreachable after the guard but modeled as `arithmeticOverflow`), `payout ≤ total` guard (abort 8),
+  `lp_supply -= shares`, `coin::take` on liquidity (`payout ≤ liquidity`), UID delete, `LiquidityRemoved` event,
+  returns `[.coin payout]` at `pc = 94`.
+* `lake build` = 46 jobs, 0 warnings (RemoveLiquidity 46 s, Perps 693 s, SettleClose 120 s); `lake build lskTool`
+  = 51 jobs, 0 warnings; `lake exe lskTool test` 20/20. Axioms of `remove_liquidity_exec`:
+  `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.34.0
 
 * Machine (`Spec/MoveVM.lean`): new instructions `packLiquidityAdded` (packs `market, who, amount, shares` to
