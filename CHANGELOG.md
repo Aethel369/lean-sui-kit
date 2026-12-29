@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.32.0
+
+* Machine (`Spec/MoveVM.lean`): `MarketState` gains `lpSupply` (12), `mmrBps` (13), `maxSize` (14) and `paused`
+  (15 bool) with `read`/`write` arms (plus `read 16 = .addr` for the abstract `admin`); `M` gains
+  `senderIsAdmin` (result of comparing the caller `sender` with the admin read in this call) and `share`
+  (the `LpShare.shares` behind `&LpShare`); operands `shareRef`/`shareField k`/`uid`/`feedVal p ts ma`; new
+  instructions `objectIdFeed`, `packFeed`, `packPriceSet`, `shareFeed`, `callObjectNew`; `eq` on two `.addr`
+  yields `.bool senderIsAdmin`; `immBorrowField`/`mutBorrowField`/`readRef`/`writeRef` support `feedRef`/`shareRef`
+  and feed field 3 = admin (`.addr`); `immBorrowLoc` handles a `PriceFeed` value local.
+* `Spec/Small.lean` (now imports `Spec.MoveVM` only): **5 more functions refined end-to-end** (all 11 branches,
+  0 warnings):
+  - `lp_supply_exec` (4 instr.) and `shares_of_exec` (4 instr.).
+  - `set_paused_exec` (17 instr.): `setPausedModel s paused adminOK`; wrong admin → abort 4; else writes
+    `Market.paused`; `adminOK` is the abstract address-equality bit (`M.senderIsAdmin`).
+  - `set_price_exec` (44 instr.): `setPriceModel` with the admin guard (abort 4) and `price > 0` (abort 3),
+    writes `feed.price`/`feed.ts_ms` and returns the new `[price, now, max_age]`.
+  - `new_feed_exec` (44 instr.): `newFeedModel` with `price > 0` (abort 3), `max_age > 0` (abort 9),
+    `clock::timestamp_ms`, `object::new`, `tx_context::sender`, `Pack PriceFeed`, `object::id`, `Pack PriceSet`,
+    `event::emit`, `transfer::share_object`; returns the shared feed as `[price, ts, max_age]`.
+* `lake build` = 40 jobs, 0 warnings (rebuilt Perps 434 s and SettleClose 85 s with the extended state);
+  `lake build lskTool` = 51 jobs, 0 warnings; `lake exe lskTool test` 20/20. Axioms for the five new theorems:
+  `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.31.0
 
 * `Spec/Small.lean` (new, added to `defaultTargets` together with `Spec.SettleClose`): **`poke` (10 instructions) and

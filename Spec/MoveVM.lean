@@ -63,6 +63,11 @@ inductive Ins where
   | balJoin
   | coinFromBalance
   | objectIdMarket
+  | objectIdFeed
+  | packFeed
+  | packPriceSet
+  | shareFeed
+  | callObjectNew
   | emitClosed
   | packClosed
   | packWithdrawn
@@ -103,6 +108,10 @@ inductive Operand where
   | bal (amt : UInt64)
   | balLocRef (i : Nat)
   | coin (amt : UInt64)
+  | shareRef
+  | shareField (k : Nat)
+  | uid
+  | feedVal (p ts ma : UInt64)
   | event
   | uninit
   deriving Repr, DecidableEq, Inhabited
@@ -120,6 +129,11 @@ def MarketState.read (s : MarketState) : Nat → Option Operand
   | 9 => some (.u64 s.openFeeBps)
   | 10 => some (.bal s.insurance)
   | 11 => some (.u64 s.maxLeverage)
+  | 12 => some (.u64 s.lpSupply)
+  | 13 => some (.u64 s.mmrBps)
+  | 14 => some (.u64 s.maxSize)
+  | 15 => some (.bool s.paused)
+  | 16 => some .addr
   | _ => none
 
 /-- Write a `Market` field through a mutable reference (`writeRef`); the value must have the field's type. -/
@@ -135,6 +149,10 @@ def MarketState.write (s : MarketState) : Nat → Operand → Option MarketState
   | 9, .u64 x => some { s with openFeeBps := x }
   | 10, .bal x => some { s with insurance := x }
   | 11, .u64 x => some { s with maxLeverage := x }
+  | 12, .u64 x => some { s with lpSupply := x }
+  | 13, .u64 x => some { s with mmrBps := x }
+  | 14, .u64 x => some { s with maxSize := x }
+  | 15, .bool x => some { s with paused := x }
   | _, _ => none
 
 /-- Read an `Account` field through a reference (`readRef`). -/
@@ -170,6 +188,10 @@ structure M where
   acctPresent : Bool := true
   /-- The `Account` stored at `who` in the `Market`'s `accounts` table. -/
   acct : AccountState := {}
+  /-- Whether the caller's `sender` address equals the admin address read in this call. -/
+  senderIsAdmin : Bool := true
+  /-- The `LpShare.shares` amount behind the `&LpShare` reference. -/
+  share : UInt64 := 0
   deriving Repr, DecidableEq, Inhabited
 
 inductive Step where
@@ -242,12 +264,15 @@ def step (code : List Ins) (m : M) : Step :=
       | .feedRef :: t => .yield { m with stack := .feedField k :: t, pc := m.pc + 1 }
       | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
       | .acctRef :: t => .yield { m with stack := .acctField k :: t, pc := m.pc + 1 }
+      | .shareRef :: t => .yield { m with stack := .shareField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .mutBorrowField k =>
       match m.stack with
       | .obj :: t => .yield { m with stack := .field k :: t, pc := m.pc + 1 }
       | .marketRef :: t => .yield { m with stack := .marketField k :: t, pc := m.pc + 1 }
       | .acctRef :: t => .yield { m with stack := .acctField k :: t, pc := m.pc + 1 }
+      | .feedRef :: t => .yield { m with stack := .feedField k :: t, pc := m.pc + 1 }
+      | .shareRef :: t => .yield { m with stack := .shareField k :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .readRef =>
       match m.stack with
@@ -255,10 +280,14 @@ def step (code : List Ins) (m : M) : Step :=
         match m.obj[k]? with
         | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .feedField 3 :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
       | .feedField k :: t =>
         match m.feed[k]? with
         | some v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .shareField k :: t =>
+        if k = 0 then .yield { m with stack := .u64 m.share :: t, pc := m.pc + 1 }
+        else .err (.moveAbort 0x20005)
       | .marketField k :: t =>
         match m.mkt.read k with
         | some v => .yield { m with stack := v :: t, pc := m.pc + 1 }
@@ -288,6 +317,7 @@ def step (code : List Ins) (m : M) : Step :=
       match m.locals[i]? with
       | some .acctVal => .yield { m with stack := .acctRef :: m.stack, pc := m.pc + 1 }
       | some (.bal _) => .yield { m with stack := .balLocRef i :: m.stack, pc := m.pc + 1 }
+      | some (.feedVal _ _ _) => .yield { m with stack := .feedRef :: m.stack, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .balSplitField k =>
       match m.stack with
@@ -389,6 +419,27 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .marketRef :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
+    | .objectIdFeed =>
+      match m.stack with
+      | .feedRef :: t => .yield { m with stack := .addr :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .callObjectNew =>
+      match m.stack with
+      | .ctxRef :: t => .yield { m with stack := .uid :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packFeed =>
+      match m.stack with
+      | .u64 ma :: .u64 ts :: .u64 price :: .addr :: .uid :: t =>
+        .yield { m with stack := .feedVal price ts ma :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packPriceSet =>
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .addr :: t => .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .shareFeed =>
+      match m.stack with
+      | .feedVal p ts ma :: t => .yield { m with stack := t, feed := [p, ts, ma], pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
     | .callNotional =>
       match m.stack with
       | .u64 price :: .u64 size :: t =>
@@ -480,6 +531,10 @@ def step (code : List Ins) (m : M) : Step :=
         match m.acct.write k v with
         | some a' => .yield { m with stack := t, acct := a', pc := m.pc + 1 }
         | none => .err (.moveAbort 0x20005)
+      | .feedField k :: .u64 v :: t =>
+        match m.feed[k]? with
+        | some _ => .yield { m with stack := t, feed := m.feed.set k v, pc := m.pc + 1 }
+        | none => .err (.moveAbort 0x20005)
       | _ => .err (.moveAbort 0x20002)
     | .add =>
       match m.stack with
@@ -536,6 +591,7 @@ def step (code : List Ins) (m : M) : Step :=
       | .u64 b :: .u64 a :: t => .yield { m with stack := .bool (a == b) :: t, pc := m.pc + 1 }
       | .bool y :: .bool x :: t => .yield { m with stack := .bool (x == y) :: t, pc := m.pc + 1 }
       | .u128 b :: .u128 a :: t => .yield { m with stack := .bool (decide (a = b)) :: t, pc := m.pc + 1 }
+      | .addr :: .addr :: t => .yield { m with stack := .bool m.senderIsAdmin :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .not =>
       match m.stack with

@@ -1,4 +1,4 @@
-import Spec.Perps
+import Spec.MoveVM
 
 /-!
 # Small `perps::market` entry points and views
@@ -8,6 +8,15 @@ import Spec.Perps
 
 namespace Spec
 open Kit
+
+/-- `0 < x` from `x ≠ 0`, for `u64` (local copy so this module only imports `Spec.MoveVM`). -/
+theorem small_u64_pos {x : UInt64} (h : x ≠ 0) : (0 : UInt64) < x := by
+  rw [UInt64.lt_iff_toNat_lt]
+  exact Nat.pos_of_ne_zero (fun hz => h (UInt64.toNat_inj.mp (by simpa using hz)))
+
+
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4000
 
 /-! ## `poke` -/
 
@@ -259,5 +268,187 @@ theorem account_of_absent (s : MarketState) (a : AccountState) :
   simp (config := { maxSteps := 2000000 }) only [exec, accountOfProgram, accountOfInit, step,
     List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
     ite_true, ite_false, Bool.false_eq_true, Nat.reduceAdd]
+
+/-! ## `lp_supply`, `shares_of`, `set_paused`, `set_price`, `new_feed` -/
+
+theorem lp_supply_exec (s : MarketState) :
+    match exec (marketReadProgram 12) 5 (marketViewInit s) with
+    | .ok m => m.pc = 3 ∧ m.stack = [.u64 s.lpSupply] ∧ m.mkt = s
+    | .err _ => False :=
+  marketRead_exec s 12 (.u64 s.lpSupply) rfl
+
+def shareReadProgram (k : Nat) : List Ins :=
+  [.moveLoc 0, .immBorrowField k, .readRef, .ret]
+
+def shareViewInit (sh : UInt64) : M :=
+  { pc := 0, locals := [.shareRef], stack := [], obj := [], share := sh }
+
+set_option linter.unusedSimpArgs false in
+theorem shares_of_exec (sh : UInt64) :
+    match exec (shareReadProgram 0) 5 (shareViewInit sh) with
+    | .ok m => m.pc = 3 ∧ m.stack = [.u64 sh] ∧ m.share = sh
+    | .err _ => False := by
+  simp (config := { maxSteps := 2000000 }) only [exec, shareReadProgram, shareViewInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    ite_true, Nat.reduceAdd]
+  simp
+
+def setPausedModel (s : MarketState) (paused adminOK : Bool) : Except Err MarketState :=
+  if adminOK then .ok { s with paused := paused } else .error (.moveAbort 4)
+
+def setPausedProgram : List Ins :=
+  [.moveLoc 2, .callSender, .copyLoc 0, .immBorrowField 16, .readRef, .eq, .brFalse 8, .branch 12,
+   .moveLoc 0, .pop, .ldU64 4, .abort 4,
+   .moveLoc 1, .moveLoc 0, .mutBorrowField 15, .writeRef, .ret]
+
+def setPausedInit (s : MarketState) (paused adminOK : Bool) : M :=
+  { pc := 0, locals := [.marketRef, .bool paused, .ctxRef], stack := [], obj := [],
+    mkt := s, senderIsAdmin := adminOK }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem set_paused_exec (s : MarketState) (paused adminOK : Bool) :
+    match setPausedModel s paused adminOK with
+    | .ok s' =>
+        ∃ m, exec setPausedProgram 20 (setPausedInit s paused adminOK) = .ok m ∧
+          m.pc = 16 ∧ m.stack = [] ∧ m.mkt = s'
+    | .error e => exec setPausedProgram 20 (setPausedInit s paused adminOK) = .err e := by
+  cases adminOK with
+  | true =>
+    have hmod : setPausedModel s paused true = .ok { s with paused := paused } := by
+      simp [setPausedModel]
+    rw [hmod]
+    have hrun : exec setPausedProgram 20 (setPausedInit s paused true) =
+        .ok ({ pc := 16, locals := [.uninit, .uninit, .uninit], stack := [], obj := [], mkt := { s with paused := paused }, senderIsAdmin := true } : M) := by
+      simp (config := { maxSteps := 3000000 }) only [exec, setPausedProgram, setPausedInit, step,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        MarketState.read, MarketState.write, Bool.not_true, Bool.not_false, Bool.false_eq_true,
+        ite_true, ite_false, Nat.reduceAdd]
+    exact ⟨_, hrun, rfl, rfl, rfl⟩
+  | false =>
+    have hmod : setPausedModel s paused false = .error (.moveAbort 4) := by
+      simp [setPausedModel]
+    rw [hmod]
+    simp (config := { maxSteps := 3000000 }) only [exec, setPausedProgram, setPausedInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      MarketState.read, MarketState.write, Bool.not_true, Bool.not_false, Bool.false_eq_true,
+      ite_true, ite_false, Nat.reduceAdd]
+
+def setPriceModel (_p _ts ma price now : UInt64) (adminOK : Bool) : Except Err (List UInt64) :=
+  if adminOK then
+    if price = 0 then .error (.moveAbort 3)
+    else .ok [price, now, ma]
+  else .error (.moveAbort 4)
+
+def setPriceProgram : List Ins :=
+  [.moveLoc 3, .callSender, .copyLoc 0, .immBorrowField 3, .readRef, .eq, .brFalse 8, .branch 14,
+   .moveLoc 0, .pop, .moveLoc 2, .pop, .ldU64 4, .abort 4,
+   .copyLoc 1, .ldU64 0, .gt, .brFalse 19, .branch 25,
+   .moveLoc 0, .pop, .moveLoc 2, .pop, .ldU64 3, .abort 3,
+   .copyLoc 1, .copyLoc 0, .mutBorrowField 0, .writeRef,
+   .moveLoc 2, .callTsMs, .copyLoc 0, .mutBorrowField 1, .writeRef,
+   .copyLoc 0, .freezeRef, .objectIdFeed,
+   .moveLoc 1, .moveLoc 0, .immBorrowField 1, .readRef,
+   .packPriceSet, .emitClosed, .ret]
+
+def setPriceInit (p ts ma price now : UInt64) (adminOK : Bool) : M :=
+  { pc := 0, locals := [.feedRef, .u64 price, .clockRef, .ctxRef], stack := [], obj := [],
+    feed := [p, ts, ma], now := now, senderIsAdmin := adminOK }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem set_price_exec (p ts ma price now : UInt64) (adminOK : Bool) :
+    match setPriceModel p ts ma price now adminOK with
+    | .ok f =>
+        ∃ m, exec setPriceProgram 50 (setPriceInit p ts ma price now adminOK) = .ok m ∧
+          m.pc = 43 ∧ m.stack = [] ∧ m.feed = f
+    | .error e => exec setPriceProgram 50 (setPriceInit p ts ma price now adminOK) = .err e := by
+  cases adminOK with
+  | false =>
+    have hmod : setPriceModel p ts ma price now false = .error (.moveAbort 4) := by
+      simp [setPriceModel]
+    rw [hmod]
+    simp (config := { maxSteps := 3000000 }) only [exec, setPriceProgram, setPriceInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+  | true =>
+    by_cases hp0 : price = 0
+    · subst hp0
+      have hlt0 : decide ((0 : UInt64) < 0) = false := by decide
+      have hmod : setPriceModel p ts ma 0 now true = .error (.moveAbort 3) := by
+        simp [setPriceModel]
+      rw [hmod]
+      simp (config := { maxSteps := 3000000 }) only [exec, setPriceProgram, setPriceInit, step,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hlt0, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+    · have hgtP : decide ((0 : UInt64) < price) = true := decide_eq_true (small_u64_pos hp0)
+      have hmod : setPriceModel p ts ma price now true = .ok [price, now, ma] := by
+        simp [setPriceModel, hp0]
+      rw [hmod]
+      have hrun : exec setPriceProgram 50 (setPriceInit p ts ma price now true) =
+          .ok ({ pc := 43, locals := [.uninit, .uninit, .uninit, .uninit], stack := [], obj := [], feed := [price, now, ma], now := now, senderIsAdmin := true } : M) := by
+        simp (config := { maxSteps := 4000000 }) only [exec, setPriceProgram, setPriceInit, step,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          List.set_cons_succ, hgtP, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false,
+          Nat.reduceAdd]
+      exact ⟨_, hrun, rfl, rfl, rfl⟩
+
+def newFeedModel (price ma now : UInt64) : Except Err (List UInt64) :=
+  if price = 0 then .error (.moveAbort 3)
+  else if ma = 0 then .error (.moveAbort 9)
+  else .ok [price, now, ma]
+
+def newFeedProgram : List Ins :=
+  [.copyLoc 0, .ldU64 0, .gt, .brFalse 5, .branch 11,
+   .moveLoc 3, .pop, .moveLoc 2, .pop, .ldU64 3, .abort 3,
+   .copyLoc 1, .ldU64 0, .gt, .brFalse 16, .branch 22,
+   .moveLoc 3, .pop, .moveLoc 2, .pop, .ldU64 9, .abort 9,
+   .moveLoc 2, .callTsMs, .stLoc 5,
+   .copyLoc 3, .callObjectNew, .moveLoc 3, .freezeRef, .callSender,
+   .copyLoc 0, .copyLoc 5, .moveLoc 1, .packFeed, .stLoc 4,
+   .immBorrowLoc 4, .objectIdFeed,
+   .moveLoc 0, .moveLoc 5, .packPriceSet, .emitClosed,
+   .moveLoc 4, .shareFeed, .ret]
+
+def newFeedInit (price ma now : UInt64) : M :=
+  { pc := 0, locals := [.u64 price, .u64 ma, .clockRef, .ctxRef, .uninit, .uninit],
+    stack := [], obj := [], now := now }
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem new_feed_exec (price ma now : UInt64) :
+    match newFeedModel price ma now with
+    | .ok f =>
+        ∃ m, exec newFeedProgram 50 (newFeedInit price ma now) = .ok m ∧
+          m.pc = 43 ∧ m.stack = [] ∧ m.feed = f
+    | .error e => exec newFeedProgram 50 (newFeedInit price ma now) = .err e := by
+  by_cases hp0 : price = 0
+  · subst hp0
+    have hlt0 : decide ((0 : UInt64) < 0) = false := by decide
+    have hmod : newFeedModel 0 ma now = .error (.moveAbort 3) := by simp [newFeedModel]
+    rw [hmod]
+    simp (config := { maxSteps := 3000000 }) only [exec, newFeedProgram, newFeedInit, step,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      hlt0, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+  · have hgtP : decide ((0 : UInt64) < price) = true := decide_eq_true (small_u64_pos hp0)
+    by_cases hm0 : ma = 0
+    · subst hm0
+      have hlt0 : decide ((0 : UInt64) < 0) = false := by decide
+      have hmod : newFeedModel price 0 now = .error (.moveAbort 9) := by
+        simp [newFeedModel, hp0]
+      rw [hmod]
+      simp (config := { maxSteps := 3000000 }) only [exec, newFeedProgram, newFeedInit, step,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        hgtP, hlt0, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+    · have hgtM : decide ((0 : UInt64) < ma) = true := decide_eq_true (small_u64_pos hm0)
+      have hmod : newFeedModel price ma now = .ok [price, now, ma] := by
+        simp [newFeedModel, hp0, hm0]
+      rw [hmod]
+      have hrun : exec newFeedProgram 50 (newFeedInit price ma now) =
+          .ok ({ pc := 43, locals := [.uninit, .uninit, .uninit, .uninit, .uninit, .uninit], stack := [], obj := [], feed := [price, now, ma], now := now } : M) := by
+        simp (config := { maxSteps := 4000000 }) only [exec, newFeedProgram, newFeedInit, step,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          hgtP, hgtM, Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+      exact ⟨_, hrun, rfl, rfl, rfl⟩
 
 end Spec

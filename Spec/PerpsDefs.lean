@@ -28,6 +28,14 @@ structure MarketState where
   insurance : UInt64 := 0
   /-- `Market.max_leverage` (field 11). -/
   maxLeverage : UInt64 := 0
+  /-- `Market.lp_supply` (Spec field 12). -/
+  lpSupply : UInt64 := 0
+  /-- `Market.mmr_bps` (Spec field 13). -/
+  mmrBps : UInt64 := 0
+  /-- `Market.max_size` (Spec field 14). -/
+  maxSize : UInt64 := 0
+  /-- `Market.paused` (Spec field 15). -/
+  paused : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- The amount of a `Balance<SUI>` field of `Market` (7 vault, 8 liquidity). -/
