@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.37.0
+
+* `Spec/Liquidate.lean` (in `defaultTargets`): **`liquidate` (290 instructions) refined end-to-end**:
+  `liquidateProgram` / `liquidate_init` / `liquidateModel` decomposed into the stage defs `liqFinal`,
+  `liqRestStage`, `liqJoinModel`, `liqPayStage`, `liqGainStage`, `liqAfterCalc`, `liqAfterAcc`, and
+  `liquidateModel`; end-to-end theorem `liquidate_exec`:
+  `LiqExec (liquidateInit …) (liquidateModel …)` (every `.ok` yields `pc = 289`, stack `[.coin payout]`, the final
+  `MarketState` and the zeroed `Account`; every `.error` is an `.err`). Tramos proved: `price_checked`/`accrue`/
+  account presence (abort 3/2/accrue err/abort 5), `size > 0` (abort 13), `acc_now`, `owed`/`equity`/`notional`,
+  the MMR guard `equity*10000 < notional*mmr_bps` (abort 10), `raw_bounty = notional*100/10000` and
+  `bounty = min(equity, raw_bounty)`, `gain`/`loss` (`pnl_of`), `vault.split(collateral)` (abort `0x2000b`),
+  `liquidity.split(gain)`/`join` with the `gain > 0` guard (abort 8, overflow) and the `collateral + gain` overflow,
+  `debit = loss + owed`, `pay = min(settle, debit)` (`liq_pay_settle`/`liq_pay_debit`), `pay > 0` liquidity join
+  (`balSplit`/`balJoinField 8`), `rest = settle - bounty` (underflow) and `rest > 0` insurance join
+  (`balJoinField 10`), long/short size decrement overflow, account zeroing via `borrow_mut` + `WriteRef`
+  (`size/entry_price/collateral/funding_entry`, `is_long` kept), `coin::from_balance`, `Liquidated` event
+  (`packClosed`/`emitClosed`) and `Ret`. Arithmetic hypotheses are the two VM `u128` multiplication checks
+  (`notional * mmr_bps` and `notional * 100`); `equity * 10000` is discharged by `U128.div_mul_ofU64_of_ne`.
+* Fixes found during the refinement: the literal of instruction 224 is `balance::split` (`balSplit`, not
+  `balSplitField 10`), and the model's payout is `bounty` (what is left in `settle` after the `rest` join), not
+  `settle - bounty`.
+* `lake build` = 50 jobs, 0 warnings (Spec.Liquidate 139 s); `lake build lskTool` = 51 jobs, 0 warnings;
+  `lake exe lskTool test` 20/20. Axioms of `liquidate_exec`: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.36.0
 
 * Machine (`Spec/MoveVM.lean`): new instructions `balZero` (pushes `.bal 0`), `tableNew` (pops `.ctxRef` →
