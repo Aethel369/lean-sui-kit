@@ -73,6 +73,8 @@ inductive Ins where
   | packWithdrawn
   | packAccount
   | tableAdd
+  | packLiquidityAdded
+  | packLpShare
   | coinValue
   | coinIntoBalance
   | coinTake
@@ -114,6 +116,7 @@ inductive Operand where
   | coin (amt : UInt64)
   | coinRef (amt : UInt64)
   | acctNew (a : AccountState)
+  | lpVal (shares : UInt64)
   | shareRef
   | shareField (k : Nat)
   | uid
@@ -424,6 +427,18 @@ def step (code : List Ins) (m : M) : Step :=
       match m.stack with
       | .acctNew a :: .addr :: .marketField 6 :: t =>
         .yield { m with stack := t, acct := a, acctPresent := true, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packLiquidityAdded =>
+      -- `Pack[6](LiquidityAdded)` from `market, who, amount, shares` (top = shares).
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .addr :: .addr :: t =>
+        .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packLpShare =>
+      -- `Pack[2](LpShare)` from `id: UID, market: ID, shares: u64` (top = shares).
+      match m.stack with
+      | .u64 sh :: .addr :: .uid :: t =>
+        .yield { m with stack := .lpVal sh :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .coinTake =>
       -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.vault` (field 7).

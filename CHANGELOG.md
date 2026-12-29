@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.34.0
+
+* Machine (`Spec/MoveVM.lean`): new instructions `packLiquidityAdded` (packs `market, who, amount, shares` to
+  `.event`) and `packLpShare` (packs `id, market, shares` to `.lpVal shares`); new operand `lpVal (shares : UInt64)`.
+* `Spec/AddLiquidity.lean` (new, in `defaultTargets`): **`add_liquidity` (84 instructions) refined end-to-end**,
+  unconditional: `addLiquidityProgram` / `add_liquidity_exec` against `addLiquidityModel` —
+  `coin::value`, `amount > 0` (abort 1), `liquidity` value, `lp_supply == 0` branch (`shares = amount` vs
+  `amount * lp_supply / liquidity` via u128 `cast`/`mul`/`div`/`castU64`, with `div`-by-zero →
+  `arithmeticOverflow` and the `Mul` overflow check discharged by `U128.div_mul_ofU64_of_ne`), `shares > 0`
+  (abort 1), `liquidity` join (overflow → `arithmeticOverflow`), `lp_supply += shares` (overflow → `arithmeticOverflow`),
+  `LiquidityAdded` event, `object::new` + `Pack LpShare`; returns `[.lpVal shares]`, `pc = 83`.
+* `lake build` = 44 jobs, 0 warnings (Perps 644 s, SettleClose 120 s); `lake build lskTool` = 51 jobs, 0 warnings;
+  `lake exe lskTool test` 20/20. Axioms of `add_liquidity_exec`: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.33.0
 
 * Machine (`Spec/MoveVM.lean`): new instructions `coinValue` (consumes `&Coin<SUI>` → `u64`), `coinIntoBalance`
