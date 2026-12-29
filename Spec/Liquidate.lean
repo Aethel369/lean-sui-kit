@@ -459,4 +459,19 @@ theorem liquidate_absent_abort5 (s s1 : MarketState) (a : AccountState)
     ite_true, ite_false, Nat.reduceAdd]
 
 
+
+set_option linter.unusedSimpArgs false in
+theorem liquidate_size0_abort13 (s s1 : MarketState) (a : AccountState)
+    (p ts ma now : UInt64) (hp : p ≠ 0) (hfr : ts ≤ now ∧ now - ts ≤ ma)
+    (hacc : accrueModel s p now = .ok s1) (hsize : a.size = 0) :
+    exec liquidateProgram 130 (liquidateInit s a true p ts ma now) = .err (.moveAbort 13) := by
+  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+  have hfrT : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true hfr
+  have hlt0 : decide ((0 : UInt64) < 0) = false := by decide
+  simp (config := { maxSteps := 500000 }) only [exec, liquidateProgram, liquidateInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    List.getD_cons_zero, List.getD_cons_succ, eq_self_iff_true, hpF, hfrT, hacc, hsize,
+    AccountState.read, hlt0, decide_true, decide_false, Bool.not_true, Bool.not_false,
+    Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+
 end Spec
