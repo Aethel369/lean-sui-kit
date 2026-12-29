@@ -1,6 +1,6 @@
 name = "lean-sui-kit"
 version = "0.1.0"
-defaultTargets = ["Kit", "Spec", "Spec.Perps"]
+defaultTargets = ["Kit", "Spec", "Spec.Perps", "Spec.SettleClose", "Spec.Small"]
 
 [[require]]
 name = "lean-sui-client"

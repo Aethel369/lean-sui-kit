@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.31.0
+
+* `Spec/Small.lean` (new, added to `defaultTargets` together with `Spec.SettleClose`): **`poke` (10 instructions) and
+  16 views refined end-to-end** against `Spec.exec` — every step proved, no hypotheses:
+  - `pokeProgram` / `poke_exec`: `price_checked` (abort 3 on price 0, abort 2 on stale feed), `clock::timestamp_ms`,
+    `accrue` via `accrueModel`; returns the same ok state / abort as `pokeModel`.
+  - market u64/u128 views: `long_size`, `short_size`, `funding_long`, `funding_short`, `last_funding_ms`
+    (`marketRead_exec` generic theorem, 4 instructions each); `vault_value`, `liquidity_value`, `insurance_value`
+    (`balViewProgram`, 4 instructions each).
+  - feed views: `feed_price`, `feed_ts` (4 instructions each).
+  - account views: `size_of`, `is_long_of`, `entry_price_of`, `collateral_of` (4 instructions each);
+    `account_of` (6 instructions: ok yields `.acctVal`; missing account aborts `0x20005`);
+    `has_account` (5 instructions: yields `.bool acctPresent`).
+* `lakefile.toml`: `defaultTargets` now explicitly includes `Spec.SettleClose` and `Spec.Small` (a new module under
+  `Spec/` was invisible to plain `lake build` before). `lake build` = 40 jobs, 0 warnings; `lake build lskTool` =
+  51 jobs, 0 warnings; `lake exe lskTool test` 20/20.
+* Axioms (`#print axioms`): `poke_exec`, `account_of_present`, `vault_value_exec` and the other views depend only on
+  `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.30.0
 
 * `Spec/SettleClose.lean`: **`settle_close` (246 instructions) composed** — `settleCloseProgram` is the contiguous
