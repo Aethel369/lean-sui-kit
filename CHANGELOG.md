@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.40.0
+
+* Layer 5 Sui framework specs: new `Spec/FrameworkBalance.lean`, `Spec/FrameworkTable.lean`,
+  `Spec/FrameworkHost.lean` and aggregator `Spec/Framework.lean` (in `defaultTargets`).
+  * Balance/coin: `BalSplitFieldSpec`, `BalValueFieldSpec`, `BalJoinFieldSpec`, `BalSplitSpec`, `BalJoinSpec`,
+    `BalValueSpec`, `BalZeroSpec`, `CoinValueSpec`, `CoinIntoBalanceSpec`, `CoinFromBalanceSpec`,
+    `CoinTakeFieldSpec` with implementation theorems `balance_split_field_impl`, `balance_value_field_impl`,
+    `balance_join_field_impl`, `balance_split_impl`, `balance_join_impl`, `balance_value_impl`,
+    `balance_zero_impl`, `coin_value_impl`, `coin_into_balance_impl`, `coin_from_balance_impl`,
+    `coin_take_impl`, `coin_take_liq_impl` (abort `0x2000b` / `.arithmeticOverflow`).
+  * Table: `tableContainsSpec`, `tableBorrowSpec`, `tableBorrowMutSpec`, `tableAddSpec`, `tableNewSpec` with
+    `table_contains_impl`, `table_borrow_impl`, `table_borrow_mut_impl`, `table_add_impl`, `table_new_impl`
+    (abort `0x20005` for absent borrow, `0x20002` stack shape).
+  * Host/objects/events/transfer: `clockTimestampSpec`, `txContextSenderSpec`, `objectIdMarketSpec`,
+    `objectIdFeedSpec`, `objectNewSpec`, `objectDeleteSpec`, `eventEmitClosedSpec`, `shareMarketSpec`,
+    `shareFeedSpec` and their `*_impl` theorems.
+* `lake build` = 68 jobs, 0 errors, 0 warnings; `lake exe lskTool test` 20/20. Axioms of the implementation
+  theorems checked: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.39.0
 
 * Layer 4 call frames: new `Spec/FramePriceAccrue.lean`, `Spec/FrameMath.lean`,
