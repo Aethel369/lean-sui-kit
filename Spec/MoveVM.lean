@@ -71,6 +71,7 @@ inductive Ins where
   | callObjectNew
   | emitClosed
   | packClosed
+  | packOpened
   | packWithdrawn
   | packAccount
   | tableAdd
@@ -184,9 +185,10 @@ def AccountState.read (a : AccountState) : Nat → Option Operand
   | 4 => some (.u64 a.collateral)
   | _ => none
 
-/-- Write one of the `Account` fields (0 size, 2 entry_price, 3 funding_entry, 4 collateral). -/
+/-- Write one of the `Account` fields (0 size, 1 is_long, 2 entry_price, 3 funding_entry, 4 collateral). -/
 def AccountState.write (a : AccountState) : Nat → Operand → Option AccountState
   | 0, .u64 v => some { a with size := v }
+  | 1, .bool v => some { a with isLong := v }
   | 2, .u64 v => some { a with entryPrice := v }
   | 3, .u128 v => some { a with fundingEntry := v }
   | 4, .u64 v => some { a with collateral := v }
@@ -524,6 +526,12 @@ def step (code : List Ins) (m : M) : Step :=
       -- `Pack[11](Closed)`: builds the event value from `id, who, size, gain, payout` as an opaque token.
       match m.stack with
       | .u64 _ :: .u64 _ :: .u64 _ :: .addr :: .addr :: t =>
+        .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packOpened =>
+      -- `Pack[10](Opened)` from `market (ID), who, size, is_long, entry_price, collateral` (top = collateral).
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .bool _ :: .u64 _ :: .addr :: .addr :: t =>
         .yield { m with stack := .event :: t, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .objectIdMarket =>

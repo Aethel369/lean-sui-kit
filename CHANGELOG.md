@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.38.0
+
+* Machine (`Spec/MoveVM.lean`): new instruction `packOpened` (6-field `Opened` event: market ID, who, size,
+  is_long, entry_price, collateral; top = collateral) and `AccountState.write` support for field 1 (`is_long`, `.bool`).
+* `Spec/Open.lean` (new, in `defaultTargets`): **`open` (310 instructions) refined end-to-end**:
+  `openProgram` (length checked = 310), `openInit`, `openModel` and the `OpenRun`/`OpenExec` relations, with the
+  stage model `opAfterFlip`/`opNewSize`/`opEntryCalc`/`opFeeStage`/`opFeeGuard`/`opFeeBranch`/`opSizeTail`.
+  Final theorem `open_exec` (unconditional):
+  `OpenExec (openInit …) (openModel …)` — every `.ok` yields `pc = 309`, stack `[]`, the final `MarketState` and
+  the updated `Account`; every `.error` is an `.err`. Covered branches: paused (abort 11), size 0 (abort 1),
+  size > max_size (abort 7), price 0/stale (abort 3/2), `accrueModel` error, account absent (abort 5),
+  flip guard (abort 14), `owed < collateral` (abort 6), new_size overflow/max_size, entry computation
+  (`rec.size = 0 → price` else weighted average in u128 with add/div checks), notional/fee u128 checks, fee guard,
+  leverage guard (abort 12), fee > 0 vault→insurance split/join with overflow and insufficient-balance
+  (`0x2000b`), long/short size add overflow, account field writes (size, is_long, entry_price, collateral,
+  funding_entry), `Opened` event and `Ret`.
+* `lake build` = 52 jobs, 0 warnings (Open 190 s); `lake build lskTool` = 51 jobs, 0 warnings;
+  `lake exe lskTool test` 20/20. Axioms of `open_exec`: `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.37.0
 
 * `Spec/Liquidate.lean` (in `defaultTargets`): **`liquidate` (290 instructions) refined end-to-end**:
