@@ -78,6 +78,11 @@ inductive Ins where
   | unpackLpShare
   | objectDelete
   | coinTakeLiq
+  | balZero
+  | tableNew
+  | packMarket
+  | packMarketCreated
+  | shareMarket
   | coinValue
   | coinIntoBalance
   | coinTake
@@ -120,6 +125,8 @@ inductive Operand where
   | coinRef (amt : UInt64)
   | acctNew (a : AccountState)
   | lpVal (shares : UInt64)
+  | marketVal (s : MarketState)
+  | table
   | shareRef
   | shareField (k : Nat)
   | uid
@@ -331,6 +338,7 @@ def step (code : List Ins) (m : M) : Step :=
       | some (.bal _) => .yield { m with stack := .balLocRef i :: m.stack, pc := m.pc + 1 }
       | some (.feedVal _ _ _) => .yield { m with stack := .feedRef :: m.stack, pc := m.pc + 1 }
       | some (.coin amt) => .yield { m with stack := .coinRef amt :: m.stack, pc := m.pc + 1 }
+      | some (.marketVal _) => .yield { m with stack := .marketRef :: m.stack, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20003)
     | .balSplitField k =>
       match m.stack with
@@ -466,6 +474,31 @@ def step (code : List Ins) (m : M) : Step :=
             | none => .err (.moveAbort 0x2000b)
           else .err (.moveAbort 0x2000b)
         | none => .err (.moveAbort 0x2000b)
+      | _ => .err (.moveAbort 0x20002)
+    | .balZero =>
+      .yield { m with stack := .bal 0 :: m.stack, pc := m.pc + 1 }
+    | .tableNew =>
+      match m.stack with
+      | .ctxRef :: t => .yield { m with stack := .table :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packMarket =>
+      -- `Pack[3](Market)` with the 18 fields in declaration order (top = accounts).
+      match m.stack with
+      | .table :: .bool paused :: .u64 maxSize :: .u64 maxLev :: .u64 openFee :: .u64 mmr ::
+          .u64 funding :: .u64 lastFunding :: .u128 fs :: .u128 fl :: .u64 shortSize :: .u64 longSize ::
+          .u64 lpSupply :: .bal ins :: .bal liq :: .bal vault :: .addr :: .uid :: t =>
+        .yield { m with stack := .marketVal { longSize := longSize, shortSize := shortSize, fundingBps := funding, lastFundingMs := lastFunding, fundingLong := fl, fundingShort := fs, vault := vault, liquidity := liq, openFeeBps := openFee, insurance := ins, maxLeverage := maxLev, lpSupply := lpSupply, mmrBps := mmr, maxSize := maxSize, paused := paused } :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .packMarketCreated =>
+      -- `Pack[5](MarketCreated)` from `market, mmr, open_fee, max_leverage, max_size, funding_bps`.
+      match m.stack with
+      | .u64 _ :: .u64 _ :: .u64 _ :: .u64 _ :: .u64 _ :: .addr :: t =>
+        .yield { m with stack := .event :: t, pc := m.pc + 1 }
+      | _ => .err (.moveAbort 0x20002)
+    | .shareMarket =>
+      -- `Call transfer::share_object<Market>(Market)`: the constructed market becomes the current state.
+      match m.stack with
+      | .marketVal s :: t => .yield { m with stack := t, mkt := s, pc := m.pc + 1 }
       | _ => .err (.moveAbort 0x20002)
     | .coinTake =>
       -- `Call coin::take<SUI>(&mut Balance<SUI>, u64, &mut TxContext): Coin<SUI>` on `Market.vault` (field 7).

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.36.0
+
+* Machine (`Spec/MoveVM.lean`): new instructions `balZero` (pushes `.bal 0`), `tableNew` (pops `.ctxRef` →
+  `.table`), `packMarket` (packs the 18 `Market` fields into `.marketVal (s : MarketState)`), `packMarketCreated`
+  (6-field `MarketCreated` event), `shareMarket` (`.marketVal s` becomes the current `M.mkt`); new operands
+  `.marketVal (s : MarketState)` and `.table`; `immBorrowLoc` on `.marketVal` yields `.marketRef`.
+* `Spec/NewMarket.lean` (new, in `defaultTargets`): **`new_market` (99 instructions) refined end-to-end**:
+  `newMarketProgram` / `new_market_exec` against `newMarketModel` — guards `1 ≤ max_leverage`, `max_size > 0`,
+  `mmr_bps < 10000`, `open_fee_bps ≤ 1000`, `funding_bps ≤ 10000` (all abort 9), the u128 product guard
+  `mmr_bps * max_leverage < 10000` (with the `Mul` overflow check by `U128.div_mul_ofU64_of_ne` and the `mmr = 0`
+  short-circuit), `object::new`, `sender`, three `balance::zero`, the 18-field `Pack Market`, `MarketCreated` event,
+  `transfer::share_object`; returns the constructed `MarketState` (`lp_supply/long/short/funding = 0`,
+  `last_funding_ms = now`, the five parameters, `paused = false`) at `pc = 98`.
+* `lake build` = 48 jobs, 0 warnings (NewMarket 48 s, Perps 583 s, SettleClose 86 s); `lake build lskTool` =
+  51 jobs, 0 warnings; `lake exe lskTool test` 20/20. Axioms of `new_market_exec`:
+  `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.35.0
 
 * Machine (`Spec/MoveVM.lean`): new instructions `unpackLpShare` (unpacks `.lpVal shares` into `shares`, market
