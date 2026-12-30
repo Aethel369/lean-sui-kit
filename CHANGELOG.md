@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.49.0
+
+* **Formal bytecode codec, fragment type checker and expanded Lean→Move compiler**:
+  * `Spec/MoveCodec.lean`: verified byte-level serializer/decoder for the `Spec.Ins` subset using real
+    Move opcodes/encodings (`LdU64` 0x06 + 8-byte LE, `LdU128` 0x32 + 16-byte LE, ULEB128 indices/targets,
+    v7 `LdU64 c; Abort` collapse). General roundtrip theorems:
+    `decodeIns_encodeIns`, `decodeIns_append_encode`, `decodeBody_encodeBody`,
+    `arithBody_roundtrip`, `compileArith_roundtrip`. TCB boundary: full `.mv` container
+    (`Move.Format.serialize/deserialize` tables/metadata/constant pool) remains leansui-trusted/tested;
+    codec documents `ldConst128` inlining and branch offset remapping not proved against `MoveEmit`.
+  * `Spec/MoveTypeCheck.lean`: verified stack/type checker for the branch-free `Spec.Ins` fragment
+    (`Ty := u64 | u128 | bool`; `typeStep`, `runType`, `typeCheck`, `U64Code`), with progress/preservation
+    `typeStep_sound`, `typed_step_cons`, `exec_typed_aux`, `typeCheck_sound`,
+    `typeCheck_no_stack_error` (no stack/type errors `.moveAbort 0x20002/3/5/0xff` unless explicit) and
+    `U64Code.typeCheck_ok`. Not a full Move verifier (no locals/structs/generics/abilities/borrow checker/
+    visibility/control-flow join typing/framework calls/PTB runtime).
+  * `Spec/Compiler.lean` expanded source language:
+    - `Expr.div` checked `u64` division (`7/2=3`, `7/0 -> arithmeticOverflow`);
+    - `BExpr := tt | ff | lt | le | gt | ge | eq | beq | not` with `compileB`/`evalB` and
+      `compileB_sound_ok/overflow/sound`;
+    - `CExpr := expr | ite` with `compileC (base)` absolute branch targets (`brFalse`/`branch`),
+      path-sensitive `CSound`/`compileC_sound` (untaken-branch overflow ignored), concrete branch examples.
+  * `Spec/CompilerEmit.lean`: end-to-end self-test now covers arithmetic (incl. `div`), `BExpr`, `CExpr`
+    branches, `MoveCodec` roundtrip and `MoveTypeCheck` typechecking: `CompilerEmit self-test: OK (15 checks)`.
+* `lake build` = 98 jobs, 0 errors, 0 warnings; `lskTool test` 20/20 + market.mv PASS. Axioms of
+  `compile_sound`, `compileB_sound`, `compileC_sound`, `MoveCodec.decodeBody_encodeBody`,
+  `MoveCodec.decodeIns_encodeIns`, `typeCheck_sound`, `typeCheck_no_stack_error` →
+  `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.48.0
 
 * **Verified Lean→Move-bytecode compiler pilot**:
