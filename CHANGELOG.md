@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.43.0
+
+* Closure of Layer-4/6 gaps:
+  * `Spec/FrameAccrueTerm.lean` (new): `accrue_terminates` (when `accrueModel = .ok s'`, `exec accrueProgram 90`
+    returns `.ok r` with `r.mkt = s'`, `pc = 89`; model errors give the same `.err`), and unconditional
+    `frame_callAccrue_total` / `frameFor_callAccrue_total`; no extra termination hypothesis.
+  * `Spec/FrameGeneral.lean` (new): generalized arbitrary-code/arbitrary-pc call-frame equivalences
+    `frameFor_call*_at` (`code[m.pc]? = some .callX`) for all 9 local calls, plus `frameFor_at_covers`.
+  * `Spec/MarketWithdraw.lean` (new): `MarketModuleRefinesFull` extending `MarketModuleRefines` with
+    `withdraw_exec`; `market_module_refines_full`, `market_module_withdraw_included`.
+  * `Spec/PerpsDecode.lean`: `withdraw` now compared as a full 172-instruction body against `withdrawProgram`
+    (39 full bodies; `resolveWithdrawTramos` removed); `checkMarketProgramsFile`.
+  * `bin/LskMain.lean`: `lskTool test` runs the best-effort `perps::market` bytecode check (`LSK_PERPS_MV` or
+    default path; `PASS`/`FAIL`/`SKIP`), preserving the 20/20 model checks.
+* `lake build` = 84 jobs, 0 errors, 0 warnings; `lake exe lskTool test`:
+  `PASS perps::market market.mv: perps::market (39 functions): 39 bodies equal their Spec literals; withdraw: 172/172 instructions equal withdrawProgram` and `20/20 checks passed`.
+
 ## 0.42.0
 
 * `Spec/Withdraw.lean` (new, in `defaultTargets`): **`withdraw_exec` closed end-to-end** over the full
@@ -11,6 +28,14 @@
   `amount > vault`), account collateral/funding-entry update, `Withdrawn` event and return. `withdraw_exec`:
   every `.ok (s', a')` yields `pc = 171`, stack `[.coin amount]`, exact final market/account and
   `acctPresent = true`; every `.error e` yields `.err e`.
+* `Spec/PerpsDecode.lean`: `withdraw` is now compared as a full 172-instruction body against
+  `withdrawProgram` in `marketProgramPairs` (`checkMarketPrograms`); the six slice checks
+  (`resolveWithdrawTramos`) were removed. Real check output:
+  `OK perps::market (39 functions): 39 bodies equal their Spec literals; withdraw: 172/172 instructions equal withdrawProgram`.
+  New `checkMarketProgramsFile` returns the result message; `checkMarketFile` prints it.
+* `bin/LskMain.lean` (`lskTool test`): `import Spec.PerpsDecode` and a best-effort check of the compiled
+  `perps::market` module at `LSK_PERPS_MV` or `/home/aethel117/lean-sui-perps/Move/build/perps/bytecode_modules/market.mv`
+  (`PASS`/`FAIL` line; `SKIP` when the file is absent, exit code unaffected by absence; existing 20/20 checks kept).
 * `lake build` = 78 jobs, 0 errors, 0 warnings; `lake exe lskTool test` 20/20. Axioms of `withdraw_exec`:
   `[propext, Classical.choice, Quot.sound]`. Gap noted in 0.41.0 is closed.
 

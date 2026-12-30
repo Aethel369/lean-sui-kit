@@ -8,6 +8,7 @@ import Spec.RemoveLiquidity
 import Spec.NewMarket
 import Spec.Liquidate
 import Spec.Open
+import Spec.MarketModule
 
 /-!
 # Decoding `perps::market` bytecode into `Spec.Ins`
@@ -34,8 +35,10 @@ import Spec.Open
   `vault` 7, `liquidity` 8, `insurance` 10, or a local `Balance` reference).
 
 `checkMarketPrograms` compares the decoded body of every `perps::market` function against the kit's
-`Spec` literals, and compares the `withdraw` slices against its per-tramo literals (the kit has no
-single `withdrawProgram` literal). `checkMarketFile` runs the same check on a `.mv` path.
+`Spec` literals. `withdraw` is compared in full (all 172 instructions) against `withdrawProgram`
+from `Spec/MarketModule.lean` (the literal whose end-to-end `withdraw_exec` is proved in
+`Spec/Withdraw.lean`); the older six-tramo slices are no longer needed. `checkMarketFile` runs the
+same check on a `.mv` path.
 -/
 
 namespace Spec
@@ -416,6 +419,7 @@ def marketProgramPairs : List (String × (List Ins)) :=
    ("close", closeProgram),
    ("settle_close", settleCloseProgram),
    ("liquidate", liquidateProgram),
+   ("withdraw", withdrawProgram),
    ("long_size", marketReadProgram 0),
    ("short_size", marketReadProgram 1),
    ("vault_value", balViewProgram 7),
@@ -436,25 +440,9 @@ def marketProgramPairs : List (String × (List Ins)) :=
 /-- The names of the functions compared against a full-body literal. -/
 def marketProgramNames : List String := marketProgramPairs.map (·.1)
 
-/-- `withdraw` has no single full-body literal in `Spec/Perps.lean`; it is covered by padded tramos
-(guard 0–15, gate 15–40, ledger 40–98, abort6 98–104, kept 104–135, pay 135–172). -/
-def resolveWithdrawTramos (prog : List Ins) : Except String Unit := do
-  if prog.length != 172 then throw s!"withdraw: decoded {prog.length} instructions, expected 172"
-  if prog.take 15 != withdrawGuardProgram.take 15 then throw "withdraw 0–14 differs from withdrawGuardProgram"
-  if (prog.drop 15).take 25 != (withdrawGateProgram.drop 15).take 25 then
-    throw "withdraw 15–39 differs from withdrawGateProgram"
-  if (prog.drop 40).take 58 != (withdrawLedgerProgram.drop 40).take 58 then
-    throw "withdraw 40–97 differs from withdrawLedgerProgram"
-  if (prog.drop 98).take 6 != (withdrawAbort6Program.drop 98).take 6 then
-    throw "withdraw 98–103 differs from withdrawAbort6Program"
-  if (prog.drop 104).take 31 != (withdrawKeptProgram.drop 104).take 31 then
-    throw "withdraw 104–134 differs from withdrawKeptProgram"
-  if (prog.drop 135).take 37 != (withdrawPayProgram.drop 135).take 37 then
-    throw "withdraw 135–171 differs from withdrawPayProgram"
-  pure ()
-
 /-- Check that `perps::market`'s decoded bodies equal the kit's `Spec` literals. Every function with a
-full-body literal is compared; `withdraw` is checked slice by slice against its tramo literals. -/
+full-body literal is compared; `withdraw` is compared in full (172 instructions) against
+`withdrawProgram`. -/
 def checkMarketPrograms (m : CompiledModule) : Except String Unit := do
   if m.selfName != "market" then throw s!"module is `{m.selfName}`, not `market`"
   for (fn, lit) in marketProgramPairs do
@@ -463,19 +451,24 @@ def checkMarketPrograms (m : CompiledModule) : Except String Unit := do
       throw s!"perps::market::{fn}: decoded {prog.length} instructions, literal has {lit.length}"
     if prog != lit then
       throw s!"perps::market::{fn}: decoded body differs from its Spec literal"
-  let wprog ← resolveMarketProgram m "withdraw"
-  resolveWithdrawTramos wprog
   pure ()
 
-/-- Read a compiled `perps::market` module and run `checkMarketPrograms` on it. -/
-def checkMarketFile (path : String) : IO Unit := do
+/-- Read a compiled `perps::market` module and run `checkMarketPrograms` on it, returning the
+human-readable result instead of printing it (for callers such as `lskTool test`). -/
+def checkMarketProgramsFile (path : String) : IO (Except String String) := do
   let bs ← IO.FS.readBinFile path
   match decodeBytes bs with
-  | .error e => IO.println s!"FAIL decode {path}: {e}"
+  | .error e => pure (.error s!"decode {path}: {e}")
   | .ok m =>
     match checkMarketPrograms m with
     | .ok () =>
-      IO.println s!"OK perps::market ({m.functionDefs.size} functions): {marketProgramNames.length} bodies equal their Spec literals; withdraw equals its 6 tramo slices"
-    | .error e => IO.println s!"FAIL {path}: {e}"
+      pure (.ok s!"perps::market ({m.functionDefs.size} functions): {marketProgramNames.length} bodies equal their Spec literals; withdraw: 172/172 instructions equal withdrawProgram")
+    | .error e => pure (.error s!"{path}: {e}")
+
+/-- Read a compiled `perps::market` module and run `checkMarketPrograms` on it. -/
+def checkMarketFile (path : String) : IO Unit := do
+  match ← checkMarketProgramsFile path with
+  | .ok msg => IO.println s!"OK {msg}"
+  | .error e => IO.println s!"FAIL {e}"
 
 end Spec

@@ -1,5 +1,6 @@
 import Kit
 import Spec
+import Spec.PerpsDecode
 
 /-!
 # `lsk-tool`: the parts of `lsk` that need the library
@@ -7,7 +8,8 @@ import Spec
 * `check <file.mv>`: decodes the module the Sui compiler built (with leansui's decoder) and checks that `counter::add`
   is exactly `Spec.addProgram`, the program `Spec.add_refines` is proved about;
 * `decode <file.mv>`: prints every function of the module as `Spec` instructions;
-* `test`: runs the model on scenarios and checks what the theorems say (conservation, overflow, failed blocks);
+* `test`: runs the model on scenarios and checks what the theorems say (conservation, overflow, failed blocks),
+  plus a best-effort `perps::market` bytecode check (`LSK_PERPS_MV` or the default `market.mv` path; skipped if absent);
 * `ptb <file.mv>`: prints a `sui client ptb` script for a demo block.
 -/
 
@@ -180,8 +182,24 @@ def cmdTest : IO UInt32 := do
           stack := [.addr, .marketField 6], obj := [], acct := { size := 9 } } with
      | .ok m => m.acct.size == 0 && m.locals[7]? == some .acctRef | _ => false)
   total := total + t; ok := ok + o
+  -- 8. best-effort: check the compiled perps::market bytecode against the Spec literals when present.
+  --    A missing file is skipped (the model checks above are the only hard requirement); a present
+  --    file is reported here and makes the command exit non-zero if the decoded bodies differ.
+  let mvPath ← match ← IO.getEnv "LSK_PERPS_MV" with
+    | some p => pure p
+    | none => pure "/home/aethel117/lean-sui-perps/Move/build/perps/bytecode_modules/market.mv"
+  let mut mvOk := true
+  if ← System.FilePath.pathExists mvPath then
+    match ← Spec.checkMarketProgramsFile mvPath with
+    | .ok msg =>
+      IO.println s!"PASS  perps::market market.mv: {msg}"
+    | .error e =>
+      IO.println s!"FAIL  perps::market market.mv: {e}"
+      mvOk := false
+  else
+    IO.println s!"SKIP  perps::market market.mv: {mvPath} not found (set LSK_PERPS_MV to check one)"
   IO.println s!"{ok}/{total} checks passed"
-  pure (if ok == total then 0 else 1)
+  pure (if ok == total ∧ mvOk then 0 else 1)
 
 def cmdPtb : IO UInt32 := do
   match PTBM.run demoBlock demo with
