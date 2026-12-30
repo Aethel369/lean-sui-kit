@@ -1,6 +1,6 @@
 name = "lean-sui-kit"
 version = "0.1.0"
-defaultTargets = ["Kit", "Spec", "Spec.Perps", "Spec.SettleClose", "Spec.Small", "Spec.Deposit", "Spec.AddLiquidity", "Spec.RemoveLiquidity", "Spec.NewMarket", "Spec.Liquidate", "Spec.Open", "Spec.CallFrames", "Spec.Framework", "Spec.Market", "Spec.Withdraw", "Spec.FrameAccrueTerm", "Spec.FrameGeneral", "Spec.MarketWithdraw"]
+defaultTargets = ["Kit", "Spec", "Spec.Perps", "Spec.SettleClose", "Spec.Small", "Spec.Deposit", "Spec.AddLiquidity", "Spec.RemoveLiquidity", "Spec.NewMarket", "Spec.Liquidate", "Spec.Open", "Spec.CallFrames", "Spec.Framework", "Spec.Market", "Spec.Withdraw", "Spec.FrameAccrueTerm", "Spec.FrameGeneral", "Spec.MarketWithdraw", "Spec.FrameExec"]
 
 [[require]]
 name = "lean-sui-client"

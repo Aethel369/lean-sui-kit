@@ -5,6 +5,7 @@ import Spec.Withdraw
 import Spec.FrameAccrueTerm
 import Spec.FrameGeneral
 import Spec.MarketWithdraw
+import Spec.FrameExec
 
 /-!
 # Layer 6: `perps::market` module composition

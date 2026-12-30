@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.44.0
+
+* Layer 6 nested frame semantics: new `Spec/FrameExec.lean` (in `defaultTargets`):
+  * `CallerFrame` / `FrameState` / `frameStep` / `frameExec`: real call-frame stack; on the nine local-call
+    instructions pushes a caller frame and executes the callee program with its own fuel, on `ret` splices the
+    callee result through `returnTo` and resumes the caller at `retPc = caller.pc + 1`; nested calls supported.
+  * `frameMeasure` / `frameStep_yield_lt` termination; `frameExec_simulates` / `frameExec_simulates_state`:
+    simulation against summary `Spec.exec` under `CallSide` (which packages the `FrameGeneral` local-call
+    equivalences along reachable states); `frameExec_of_exec_ok` / `_err`.
+  * End-to-end corollaries `open_frame_exec`, `liquidate_frame_exec`, `withdraw_frame_exec`,
+    `settleClose_frame_exec`.
+  * `Spec/MarketRuntime.lean`: unconditional `accrue` coverage via `FrameAccrueTerm`
+    (`market_runtime_accrue_unconditional`), arbitrary-pc `CallArmCoverageAt` / `call_arms_covered_at`
+    (`frameFor_callAccrue_total_at`), `runtime_composition` extended, exported names retained.
+* `lake build` = 86 jobs, 0 errors, 0 warnings; `lake exe lskTool test` 20/20 plus the market.mv check.
+  Axioms: `frameExec_simulates`, `open_frame_exec`, `call_arms_covered_at` → `[propext, Classical.choice,
+  Quot.sound]`. Honest gap: `frameExec_simulates` carries `CallSide` along reachable states (arithmetic/stack
+  side conditions of local-call frames are not discharged globally yet).
+
 ## 0.43.0
 
 * Closure of Layer-4/6 gaps:

@@ -1,4 +1,6 @@
 import Spec.CallFrames
+import Spec.FrameAccrueTerm
+import Spec.FrameGeneral
 import Spec.Framework
 import Spec.Small
 import Spec.Deposit
@@ -184,9 +186,8 @@ structure CallArmCoverage where
            | .ok m' => step [Ins.callPriceChecked] m = .yield m'
            | .err e => step [Ins.callPriceChecked] m = .err e)
        | none => False)
-  accrue : ∀ (s : MarketState) (price now : UInt64),
-    (∃ r, exec accrueProgram 90 (accrueInit s price now) = .ok r) →
-    ∀ (m : M) (t : List Operand), m.pc = 0 → m.mkt = s →
+  accrue : ∀ (s : MarketState) (price now : UInt64)
+    (m : M) (t : List Operand), m.pc = 0 → m.mkt = s →
     m.stack = .u64 now :: .u64 price :: .marketRef :: t →
       (match frameFor .callAccrue m with
        | some f => (match f.run with
@@ -212,8 +213,169 @@ theorem call_arms_covered : CallArmCoverage where
   fundingDelta := frameFor_callFundingDelta
   notional := frameFor_callNotional
   priceChecked := frameFor_callPriceChecked
-  accrue := frameFor_callAccrue
+  accrue := frameFor_callAccrue_total
   settleClose := frameFor_callSettleClose
+
+/-! ## Unconditional accrue equivalence -/
+
+/-- Unconditional `accrue` frame equivalence: no callee-termination hypothesis
+is required, using `FrameAccrueTerm.frameFor_callAccrue_total`. -/
+theorem market_runtime_accrue_unconditional (s : MarketState) (price now : UInt64) :
+    (match accrueModel s price now with
+     | .ok s' => ∃ r,
+         exec accrueProgram 90 (accrueInit s price now) = .ok r ∧
+         r.mkt = s' ∧ r.pc = 89
+     | .error e => exec accrueProgram 90 (accrueInit s price now) = .err e) ∧
+    (∀ (m : M) (t : List Operand), m.pc = 0 → m.mkt = s →
+      m.stack = .u64 now :: .u64 price :: .marketRef :: t →
+      (match frameFor .callAccrue m with
+       | some f => (match f.run with
+           | .ok m' => step [Ins.callAccrue] m = .yield m'
+           | .err e => step [Ins.callAccrue] m = .err e)
+       | none => False)) :=
+  ⟨frame_callAccrue_total s price now,
+   fun m t hpc hmkt hstk =>
+     frameFor_callAccrue_total s price now m t hpc hmkt hstk⟩
+
+/-! ## Generalized arbitrary-pc call coverage -/
+
+set_option linter.unusedSimpArgs false in
+/-- Arbitrary-program-position `callAccrue` frame equivalence, unconditional in
+the callee result (using `frameFor_callAccrue_total`). -/
+theorem frameFor_callAccrue_total_at (s : MarketState) (price now : UInt64)
+    (code : List Ins) (m : M) (t : List Operand)
+    (hlook : code[m.pc]? = some .callAccrue) (hmkt : m.mkt = s)
+    (hstk : m.stack = .u64 now :: .u64 price :: .marketRef :: t) :
+    (match frameFor .callAccrue m with
+     | some f => (match f.run with
+         | .ok m' => step code m = .yield m'
+         | .err e => step code m = .err e)
+     | none => False) := by
+  have h := frame_callAccrue_total s price now
+  have hfr : frameFor .callAccrue m =
+      some { callee := accrueProgram, fuel := 90, entry := accrueInit s price now, returnTo := fun _ r => some { m with stack := t, mkt := r.mkt, pc := m.pc + 1 } } := by
+    simp only [frameFor, hstk, hmkt]
+  cases hm : accrueModel s price now with
+  | ok s' =>
+    rw [hm] at h
+    rcases h with ⟨r, hr, hr_mkt, _⟩
+    rw [hfr]
+    simp only [CallFrame.run, hr, hr_mkt, hmkt, step, hlook, hstk, hm, ite_true]
+  | error e =>
+    rw [hm] at h
+    rw [hfr]
+    simp only [CallFrame.run, h, hmkt, step, hlook, hstk, hm]
+
+/-- The nine call-site frame equivalences at an arbitrary caller program
+position, under only the instruction-at-`pc` lookup and operand-stack shape.
+The `accrue` arm is unconditional (`frameFor_callAccrue_total_at`). -/
+structure CallArmCoverageAt where
+  pnl : ∀ (size entry price : UInt64) (isLong : Bool),
+    (∀ d : UInt64, U128.ofU64 size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 d)) (U128.ofU64 size) = U128.ofU64 d) →
+    ∀ (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callPnl →
+      m.stack = .bool isLong :: .u64 price :: .u64 entry :: .u64 size :: t →
+      (match frameFor .callPnl m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  equity : ∀ (coll size entry price owed : UInt64) (isLong : Bool)
+    (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callEquity →
+      m.stack = .u64 owed :: .u64 price :: .bool isLong :: .u64 entry :: .u64 size :: .u64 coll :: t →
+      (match frameFor .callEquity m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  fundingRate : ∀ (long short fb : UInt64) (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callFundingRate →
+      m.stack = .u64 fb :: .u64 short :: .u64 long :: t →
+      (match frameFor .callFundingRate m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  fundingOwed : ∀ (size : UInt64) (acc entry : U128),
+    (U128.ofU64 size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
+        U128.sub acc entry) →
+    ∀ (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callFundingOwed →
+      m.stack = .u128 entry :: .u128 acc :: .u64 size :: t →
+      (match frameFor .callFundingOwed m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  fundingDelta : ∀ (price rate elapsed : UInt64),
+    (U128.ofU64 price ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate) →
+    (U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 →
+      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed) →
+    ∀ (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callFundingDelta →
+      m.stack = .u64 elapsed :: .u64 rate :: .u64 price :: t →
+      (match frameFor .callFundingDelta m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  notional : ∀ (size price : UInt64),
+    (size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 price)) (U128.ofU64 size) = U128.ofU64 price) →
+    ∀ (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callNotional →
+      m.stack = .u64 price :: .u64 size :: t →
+      (match frameFor .callNotional m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  priceChecked : ∀ (p ts ma now : UInt64) (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callPriceChecked →
+      m.feed = [p, ts, ma] → m.now = now →
+      m.stack = .clockRef :: .feedRef :: t →
+      (match frameFor .callPriceChecked m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  accrue : ∀ (s : MarketState) (price now : UInt64)
+    (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callAccrue → m.mkt = s →
+      m.stack = .u64 now :: .u64 price :: .marketRef :: t →
+      (match frameFor .callAccrue m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+  settleClose : ∀ (s : MarketState) (a : AccountState) (price : UInt64)
+    (code : List Ins) (m : M) (t : List Operand),
+      code[m.pc]? = some .callSettleClose →
+      m.mkt = s → m.acct = a →
+      m.stack = .ctxRef :: .u64 price :: .addr :: .marketRef :: t →
+      (match frameFor .callSettleClose m with
+       | some f => (match f.run with
+           | .ok m' => step code m = .yield m'
+           | .err e => step code m = .err e)
+       | none => False)
+
+/-- All nine local-call arms are covered at arbitrary program positions by
+`Spec.FrameGeneral.*_at` (and `frameFor_callAccrue_total_at` for `accrue`). -/
+theorem call_arms_covered_at : CallArmCoverageAt where
+  pnl := frameFor_callPnl_at
+  equity := frameFor_callEquity_at
+  fundingRate := frameFor_callFundingRate_at
+  fundingOwed := frameFor_callFundingOwed_at
+  fundingDelta := frameFor_callFundingDelta_at
+  notional := frameFor_callNotional_at
+  priceChecked := frameFor_callPriceChecked_at
+  accrue := frameFor_callAccrue_total_at
+  settleClose := frameFor_callSettleClose_at
 
 /-! ## Framework-arm coverage from layer 5 -/
 
@@ -393,6 +555,7 @@ framework-spec equivalences, and coverage of every concrete market program
 literal and every parameterized view program. -/
 structure RuntimeComposition where
   localCalls : CallArmCoverage
+  localCallsAt : CallArmCoverageAt
   frameworkArms : FrameworkArmCoverage
   programs : marketProgramLiterals.all programCovered = true
   views : ∀ k : Nat,
@@ -406,8 +569,30 @@ structure RuntimeComposition where
 composition, and the program-coverage theorems packaged together. -/
 theorem runtime_composition : RuntimeComposition where
   localCalls := call_arms_covered
+  localCallsAt := call_arms_covered_at
   frameworkArms := framework_arms_covered
   programs := marketProgramLiterals_covered
   views := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Layer-6 summary with no accrue-termination hypothesis anywhere: the
+`accrue` arm of `localCalls` is `frameFor_callAccrue_total`, the arbitrary-pc
+`accrue` arm is `frameFor_callAccrue_total_at`, and the explicit unconditional
+accrue statement is `market_runtime_accrue_unconditional`. -/
+theorem runtime_composition_unconditional :
+    RuntimeComposition ∧
+    (∀ (s : MarketState) (price now : UInt64),
+      (match accrueModel s price now with
+       | .ok s' => ∃ r,
+           exec accrueProgram 90 (accrueInit s price now) = .ok r ∧
+           r.mkt = s' ∧ r.pc = 89
+       | .error e => exec accrueProgram 90 (accrueInit s price now) = .err e) ∧
+      (∀ (m : M) (t : List Operand), m.pc = 0 → m.mkt = s →
+        m.stack = .u64 now :: .u64 price :: .marketRef :: t →
+        (match frameFor .callAccrue m with
+         | some f => (match f.run with
+             | .ok m' => step [Ins.callAccrue] m = .yield m'
+             | .err e => step [Ins.callAccrue] m = .err e)
+         | none => False))) :=
+  ⟨runtime_composition, market_runtime_accrue_unconditional⟩
 
 end Spec
