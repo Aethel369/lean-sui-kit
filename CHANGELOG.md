@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.45.0
+
+* `Spec/FrameSide.lean` (new, in `defaultTargets`): analysis and maximal discharge of `CallSide`.
+  * `MulCheck a b := a ≠ 0 → U128.div (U128.mul a b) a = b`; `mulCheck_iff_fits : MulCheck a b ↔ a.val*b.val < 2^128`.
+  * Unconditional discharge: `pnl_hov_uncond`, `notional_hov_uncond`, `fundingDelta_h1_uncond` (u64×u64 products
+    always fit in u128), and full payloads for pnl/equity/fundingRate/priceChecked/accrue/settleClose;
+    `priceChecked` generalized to arbitrary `m.feed` via `getD`.
+  * `SafeCall code m` keeps only the two genuinely partial checks: `fundingOwed` (`size * (acc - entry)`) and
+    `fundingDelta`'s second product (`(price*rate) * elapsed`); `callSide_of_safe : SafeCall code m → CallSide code m`.
+  * `not_callSide_universal`: explicit oversize `fundingOwed` state showing `CallSide` is not universal.
+  * `frameExec_simulates_of_safe` corollary using `SafeCall` along reachable states.
+* `lake build` = 88 jobs, 0 errors, 0 warnings; axioms of `callSide_of_safe`, `frameExec_simulates_of_safe`,
+  `not_callSide_universal` → `[propext, Classical.choice, Quot.sound]`.
+  Remaining mathematical gap: summary `callFundingOwed`/`callFundingDelta` arms ignore u128 Mul overflow while the
+  callee aborts; closing it completely requires making those summary arms overflow-aware and updating the
+  affected entry models.
+
 ## 0.44.0
 
 * Layer 6 nested frame semantics: new `Spec/FrameExec.lean` (in `defaultTargets`):
