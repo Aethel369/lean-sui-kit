@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.41.0
+
+* Layer 6 module composition: new `Spec/MarketModule.lean`, `Spec/PerpsDecode.lean`,
+  `Spec/MarketRuntime.lean` and aggregator `Spec/Market.lean` (in `defaultTargets`).
+  * `MarketModule`: `MarketEntry` (all entry points, helpers and views), `MarketEntry.name` / `.program` /
+    `.program_length`, `MarketModuleRefines` witness `market_module_refines` bundling the existing `*_exec`
+    theorems (`new_market`, `open`, `close`, `settle_close`, `liquidate`, `deposit`, `add_liquidity`,
+    `remove_liquidity`, `poke`, `set_paused`, `set_price`, `new_feed`), plus references to the Layer-4 frame and
+    Layer-5 framework theorem inventories. Note: `withdraw` has no single end-to-end theorem yet; its six tramo
+    literals/theorems are reconstructed/recorded and `withdrawProgram` is included in the inventory.
+  * `PerpsDecode`: full decoder from compiled `market.mv` to `Spec.Ins` (locals/refs, arithmetic/compare/casts,
+    branches, constants, Pack/Unpack, local/framework calls, field-handle mapping to kit indices) with
+    `checkMarketPrograms` and `checkMarketFile`. Checked against the real
+    `~/lean-sui-perps/Move/build/perps/bytecode_modules/market.mv`:
+    `OK perps::market (39 functions): 38 bodies equal their Spec literals; withdraw equals its 6 tramo slices`.
+  * `MarketRuntime`: `RuntimeCoverage`/`runtimeCoverage`, `CallArmCoverage`/`call_arms_covered` (all 9 local
+    calls via `CallFrames`), `FrameworkArmCoverage`/`framework_arms_covered` (all 25 framework arms via
+    `Framework`), `all_ins_classified`, and `market_programs_runtime_covered` /
+    `marketProgramLiterals_covered` for every concrete and parameterized program literal.
+* `lake build` = 76 jobs, 0 errors, 0 warnings. Axioms: `market_module_refines` →
+  `[propext, Classical.choice, Quot.sound]`; `market_programs_runtime_covered` and
+  `MarketEntry.program_length` → `[propext]`.
+
 ## 0.40.0
 
 * Layer 5 Sui framework specs: new `Spec/FrameworkBalance.lean`, `Spec/FrameworkTable.lean`,
