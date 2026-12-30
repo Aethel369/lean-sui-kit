@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.50.0
+
+* **Verified `.mv` container, CF/borrow type checker, Move struct/generic/ability/PTB verifier, and extended compiler**
+  * `Spec/MoveContainer.lean`: verified model of the canonical Sui Move v7 emitted module container (magic
+    `A1 1C EB 0B`, version `07 00 00 05`, ULEB table count, section directory with offsets/sizes, tables,
+    trailing self-handle). `serializeContainer`/`deserializeContainer` with general theorem
+    `deserializeContainer_serializeContainer : deserializeContainer (serializeContainer m) = some m`
+    (axioms `[propext, Quot.sound]`). Concrete byte-equality checks against real `Move.Format.serialize`:
+    `add` 137 B, `sub` 137 B, `guard` 144 B, `notional` 153 B, `fundingDelta` 180 B, `constants` 182 B,
+    each decoding back to the original `Ins` body. TCB: byte-compat with leansui `Move.Format.serialize`
+    is executable-checked, not a theorem over its internals; metadata/friends/enums/generics/multiple objects/etc.
+    not in the container subset; directory offsets parsed but not bounds-enforced.
+  * `Spec/MoveTypeCheckCF.lean`: verified annotation/label-based type checker with locals, branches and a
+    borrow/reference fragment (`Spec.CF`): `AbsState`, `MatchAbs`, `stepAbs`, `brCheck`, `check`,
+    `step_sound`, `exec_sound`, `check_sound`, `check_no_abort`, `check_no_local_error`; rejects
+    `mutBorrowLoc` after `immBorrow`, `copyLoc` of `bal`, `copyLoc` after `moveLoc`; checks `addProgram`.
+    TCB: annotations supplied (no fixpoint inference), conservative type-occurrence borrow release, no
+    structs/generics/abilities/PTB, refs copyable per machine, no termination guarantee (fuel error allowed).
+  * `Spec/MoveVerifier.lean`: verified model of structs/generics/abilities/visibility/PTB resource checks
+    (`Spec.MoveVerifier`): `Abilities`, `MTy`, `GenericParam`, `StructDef`, `FunctionDef`, `Module`,
+    `Program`, `checkStruct`, `checkFunction`, `checkProgram`, `checkCall`, `checkArg`, PTB operations
+    `ptbSplit`/`ptbMerge`/`ptbTransfer`/`ptbShare`/`ptbFreeze`/`ptbMoveCall`/`ptbStep`/`ptbRun`;
+    soundness theorems `checkArgsWith_sound`, `checkCall_sound`, `checkInstr_sound`, `runInstrs_sound`,
+    `checkStruct_sound`, `checkFunction_sound`, `checkProgram_sound`, `ptb*_sound`, `ptbRun_sound`
+    preserving total value and object-id uniqueness. Axioms `[propext, Quot.sound]` (PTB includes
+    `Classical.choice`). TCB: abstract IR, no full borrow/NLL, control-flow join typing, full
+    local/stack inference or real `.mv`/PTB runtime/gas/digests/consensus versions.
+  * `Spec/Compiler.lean` extended:
+    - typed `TTy := u64 | u128`, `TExpr`, `compileT`, `evalT` with `castU64ToU128`/`castU128ToU64`,
+      `const128`, checked `add/sub/mul/div` for both widths; `compileT_sound` against `Spec.exec`;
+    - locals `LExpr` with de Bruijn variables, `letE`, `moveVar`, `stLoc`/`copyLoc`/`moveLoc` slot allocation,
+      `evalL` (moved/uninit `0x20003`) and `compileL_sound`;
+    - calls via verified compile-time inlining: `FExpr`/`FDef`, `compileF`/`evalF`, fresh param slots,
+      `compileF_sound` (`doublePlusOne(20)=41`); recursive calls bounded by fuel; pure `u64` functions only.
+* `lake build` = 104 jobs, 0 errors, 0 warnings; `lskTool test` 20/20 + market.mv PASS.
+  Axioms `MoveContainer.deserializeContainer_serializeContainer` `[propext, Quot.sound]`; CF/compiler
+  main theorems `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.49.0
 
 * **Formal bytecode codec, fragment type checker and expanded Lean→Move compiler**:
