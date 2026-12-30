@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.42.0
+
+* `Spec/Withdraw.lean` (new, in `defaultTargets`): **`withdraw_exec` closed end-to-end** over the full
+  172-instruction `withdrawProgram`, composing the six existing tramo theorems. New `withdrawInit` (18 locals,
+  feed/now/market/account/presence) and `withdrawModel` covering: `amount = 0` (abort 1), price 0/stale
+  (abort 3/2), `accrueModel` result, absent account (abort 5), `owed < collateral` (abort 6), `amount ≤ free`
+  (abort 6), optional leverage guard with the exact u128 `Mul` overflow check (derived from
+  `U128.div_mul_ofU64_of_ne`, no extra hypothesis; abort 12), vault `coin::take` branch (abort `0x2000b` if
+  `amount > vault`), account collateral/funding-entry update, `Withdrawn` event and return. `withdraw_exec`:
+  every `.ok (s', a')` yields `pc = 171`, stack `[.coin amount]`, exact final market/account and
+  `acctPresent = true`; every `.error e` yields `.err e`.
+* `lake build` = 78 jobs, 0 errors, 0 warnings; `lake exe lskTool test` 20/20. Axioms of `withdraw_exec`:
+  `[propext, Classical.choice, Quot.sound]`. Gap noted in 0.41.0 is closed.
+
 ## 0.41.0
 
 * Layer 6 module composition: new `Spec/MarketModule.lean`, `Spec/PerpsDecode.lean`,

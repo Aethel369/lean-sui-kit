@@ -1,6 +1,7 @@
 import Spec.MarketModule
 import Spec.PerpsDecode
 import Spec.MarketRuntime
+import Spec.Withdraw
 
 /-!
 # Layer 6: `perps::market` module composition
