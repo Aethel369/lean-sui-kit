@@ -391,7 +391,9 @@ def liqAfterAcc (s1 : MarketState) (a : AccountState) (p : UInt64) :
   let owed : UInt64 := fundingOwedResult a.size accNow a.fundingEntry
   let equity : UInt64 := equityModel a.collateral a.size a.entryPrice p owed a.isLong
   let notional : U128 := notionalResult a.size p
-  liqAfterCalc s1 a p owed equity notional
+  if fundingOwedSafe a.size accNow a.fundingEntry then
+    liqAfterCalc s1 a p owed equity notional
+  else .error .arithmeticOverflow
 
 def liquidateModel (s : MarketState) (a : AccountState) (present : Bool) (p ts ma now : UInt64) : Except Err (MarketState × AccountState × UInt64) :=
   if decide (p = 0) then .error (.moveAbort 3)
@@ -587,13 +589,30 @@ def liqNotional (a : AccountState) (p : UInt64) : U128 :=
 set_option linter.unusedSimpArgs false in
 theorem liq_calc_prefix (m : M) (p : UInt64) (s1 : MarketState) (a : AccountState) (accNow : U128)
     (hpc : m.pc = 53) (hst : m.stack = []) (hloc : m.locals = lc3 p accNow)
-    (hmkt : m.mkt = s1) (hacct : m.acct = a) (hpres : m.acctPresent = true) :
+    (hmkt : m.mkt = s1) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hsafe : fundingOwedSafe a.size accNow a.fundingEntry) :
     runN liquidateProgram 33 m = some { m with pc := 86, locals := lc4 p (liqOwed a accNow) (liqEquity a p (liqOwed a accNow)) (liqNotional a p) } := by
+  have hstep := fundingOwedStep_eq_ok_of_safe hsafe
   simp only [liqOwed, liqEquity, liqNotional]
   rw [liquidateProgram]
   simp (config := { maxSteps := 8000000 }) only [runN, step, lc3, lc4, lic, MarketState.read,
     AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
-    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres,
+    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, hstep,
+    decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true,
+    ite_true, ite_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true,
+    if_not_eq_true_of_false]
+
+set_option linter.unusedSimpArgs false in
+theorem liq_calc_overflow (m : M) (p : UInt64) (s1 : MarketState) (a : AccountState) (accNow : U128)
+    (hpc : m.pc = 53) (hst : m.stack = []) (hloc : m.locals = lc3 p accNow)
+    (hmkt : m.mkt = s1) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hnot : ¬ fundingOwedSafe a.size accNow a.fundingEntry) :
+    reachesErr liquidateProgram 9 m .arithmeticOverflow := by
+  have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+  rw [liquidateProgram]
+  simp (config := { maxSteps := 8000000 }) only [reachesErr, runN, step, lc3, lic, MarketState.read,
+    AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
+    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, hstep,
     decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true,
     ite_true, ite_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true,
     if_not_eq_true_of_false]
@@ -1839,50 +1858,72 @@ theorem liqAfterAcc_run (m : M) (s1 : MarketState) (a : AccountState) (p : UInt6
   cases ha : a.isLong
   · have hstep0 := liq_accNow_short m p s1 a hpc hst hloc hmkt hacct hpres ha
     let m1 : M := { m with pc := 53, locals := lc3 p s1.fundingShort }
-    have hpre := liq_calc_prefix m1 p s1 a s1.fundingShort rfl (by simpa [m1] using hst) rfl
-      (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres)
-    let m2 : M := { m1 with pc := 86, locals := lc4 p (liqOwed a s1.fundingShort) (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) }
-    have hmul' : liqNotional a p = 0 ∨
-        U128.div (U128.mul (liqNotional a p) (U128.ofU64 s1.mmrBps)) (liqNotional a p)
-          = U128.ofU64 s1.mmrBps := by simpa [liqNotional] using hmul
-    have hmul100' : liqNotional a p = 0 ∨
-        U128.div (U128.mul (liqNotional a p) (U128.ofU64 100)) (liqNotional a p)
-          = U128.ofU64 100 := by simpa [liqNotional] using hmul100
-    have hnext := liqAfterCalc_run m2 s1 a p (liqOwed a s1.fundingShort)
-      (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) rfl
-      (by simpa [m2] using hst) rfl (by simpa [m2] using hmkt) (by simpa [m2] using hacct)
-      (by simpa [m2] using hpres) hmul' hmul100'
-    have hrun := runN_add 8 33 m m1 m2 (by simpa [m1] using hstep0) (by simpa [m2] using hpre)
-    have hlift := liq_lift (liqAfterCalc s1 a p (liqOwed a s1.fundingShort)
-      (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p)) 41 176 218 m m2
-      (by omega) (by simpa using hrun) hnext
-    have hmod : liqAfterAcc s1 a p = liqAfterCalc s1 a p (liqOwed a s1.fundingShort)
-        (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) := by
-      simp [liqAfterAcc, liqOwed, liqEquity, liqNotional, ha]
-    rw [hmod]; exact hlift
+    by_cases hs : fundingOwedSafe a.size s1.fundingShort a.fundingEntry
+    · have hpre := liq_calc_prefix m1 p s1 a s1.fundingShort rfl (by simpa [m1] using hst) rfl
+        (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres) hs
+      let m2 : M := { m1 with pc := 86, locals := lc4 p (liqOwed a s1.fundingShort) (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) }
+      have hmul' : liqNotional a p = 0 ∨
+          U128.div (U128.mul (liqNotional a p) (U128.ofU64 s1.mmrBps)) (liqNotional a p)
+            = U128.ofU64 s1.mmrBps := by simpa [liqNotional] using hmul
+      have hmul100' : liqNotional a p = 0 ∨
+          U128.div (U128.mul (liqNotional a p) (U128.ofU64 100)) (liqNotional a p)
+            = U128.ofU64 100 := by simpa [liqNotional] using hmul100
+      have hnext := liqAfterCalc_run m2 s1 a p (liqOwed a s1.fundingShort)
+        (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) rfl
+        (by simpa [m2] using hst) rfl (by simpa [m2] using hmkt) (by simpa [m2] using hacct)
+        (by simpa [m2] using hpres) hmul' hmul100'
+      have hrun := runN_add 8 33 m m1 m2 (by simpa [m1] using hstep0) (by simpa [m2] using hpre)
+      have hlift := liq_lift (liqAfterCalc s1 a p (liqOwed a s1.fundingShort)
+        (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p)) 41 176 218 m m2
+        (by omega) (by simpa using hrun) hnext
+      have hmod : liqAfterAcc s1 a p = liqAfterCalc s1 a p (liqOwed a s1.fundingShort)
+          (liqEquity a p (liqOwed a s1.fundingShort)) (liqNotional a p) := by
+        simp [liqAfterAcc, liqOwed, liqEquity, liqNotional, ha, hs]
+      rw [hmod]; exact hlift
+    · have herr := liq_calc_overflow m1 p s1 a s1.fundingShort rfl (by simpa [m1] using hst) rfl
+        (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres) hs
+      have herr' : reachesErr liquidateProgram 17 m .arithmeticOverflow :=
+        reachesErr_runN_add (k1 := 8) (k2 := 9)
+          (m := m) (m1 := m1) (e := .arithmeticOverflow)
+          (by simpa [m1] using hstep0) herr
+      have hmod : liqAfterAcc s1 a p = .error .arithmeticOverflow := by
+        simp [liqAfterAcc, ha, hs]
+      rw [hmod]; simp only [LiqRun]
+      exact ⟨17, by omega, herr'⟩
   · have hstep0 := liq_accNow_long m p s1 a hpc hst hloc hmkt hacct hpres ha
     let m1 : M := { m with pc := 53, locals := lc3 p s1.fundingLong }
-    have hpre := liq_calc_prefix m1 p s1 a s1.fundingLong rfl (by simpa [m1] using hst) rfl
-      (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres)
-    let m2 : M := { m1 with pc := 86, locals := lc4 p (liqOwed a s1.fundingLong) (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) }
-    have hmul' : liqNotional a p = 0 ∨
-        U128.div (U128.mul (liqNotional a p) (U128.ofU64 s1.mmrBps)) (liqNotional a p)
-          = U128.ofU64 s1.mmrBps := by simpa [liqNotional] using hmul
-    have hmul100' : liqNotional a p = 0 ∨
-        U128.div (U128.mul (liqNotional a p) (U128.ofU64 100)) (liqNotional a p)
-          = U128.ofU64 100 := by simpa [liqNotional] using hmul100
-    have hnext := liqAfterCalc_run m2 s1 a p (liqOwed a s1.fundingLong)
-      (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) rfl
-      (by simpa [m2] using hst) rfl (by simpa [m2] using hmkt) (by simpa [m2] using hacct)
-      (by simpa [m2] using hpres) hmul' hmul100'
-    have hrun := runN_add 9 33 m m1 m2 (by simpa [m1] using hstep0) (by simpa [m2] using hpre)
-    have hlift := liq_lift (liqAfterCalc s1 a p (liqOwed a s1.fundingLong)
-      (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p)) 42 176 218 m m2
-      (by omega) (by simpa using hrun) hnext
-    have hmod : liqAfterAcc s1 a p = liqAfterCalc s1 a p (liqOwed a s1.fundingLong)
-        (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) := by
-      simp [liqAfterAcc, liqOwed, liqEquity, liqNotional, ha]
-    rw [hmod]; exact hlift
+    by_cases hs : fundingOwedSafe a.size s1.fundingLong a.fundingEntry
+    · have hpre := liq_calc_prefix m1 p s1 a s1.fundingLong rfl (by simpa [m1] using hst) rfl
+        (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres) hs
+      let m2 : M := { m1 with pc := 86, locals := lc4 p (liqOwed a s1.fundingLong) (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) }
+      have hmul' : liqNotional a p = 0 ∨
+          U128.div (U128.mul (liqNotional a p) (U128.ofU64 s1.mmrBps)) (liqNotional a p)
+            = U128.ofU64 s1.mmrBps := by simpa [liqNotional] using hmul
+      have hmul100' : liqNotional a p = 0 ∨
+          U128.div (U128.mul (liqNotional a p) (U128.ofU64 100)) (liqNotional a p)
+            = U128.ofU64 100 := by simpa [liqNotional] using hmul100
+      have hnext := liqAfterCalc_run m2 s1 a p (liqOwed a s1.fundingLong)
+        (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) rfl
+        (by simpa [m2] using hst) rfl (by simpa [m2] using hmkt) (by simpa [m2] using hacct)
+        (by simpa [m2] using hpres) hmul' hmul100'
+      have hrun := runN_add 9 33 m m1 m2 (by simpa [m1] using hstep0) (by simpa [m2] using hpre)
+      have hlift := liq_lift (liqAfterCalc s1 a p (liqOwed a s1.fundingLong)
+        (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p)) 42 176 218 m m2
+        (by omega) (by simpa using hrun) hnext
+      have hmod : liqAfterAcc s1 a p = liqAfterCalc s1 a p (liqOwed a s1.fundingLong)
+          (liqEquity a p (liqOwed a s1.fundingLong)) (liqNotional a p) := by
+        simp [liqAfterAcc, liqOwed, liqEquity, liqNotional, ha, hs]
+      rw [hmod]; exact hlift
+    · have herr := liq_calc_overflow m1 p s1 a s1.fundingLong rfl (by simpa [m1] using hst) rfl
+        (by simpa [m1] using hmkt) (by simpa [m1] using hacct) (by simpa [m1] using hpres) hs
+      have herr' : reachesErr liquidateProgram 18 m .arithmeticOverflow :=
+        reachesErr_runN_add (k1 := 9) (k2 := 9)
+          (m := m) (m1 := m1) (e := .arithmeticOverflow)
+          (by simpa [m1] using hstep0) herr
+      have hmod : liqAfterAcc s1 a p = .error .arithmeticOverflow := by
+        simp [liqAfterAcc, ha, hs]
+      rw [hmod]; simp only [LiqRun]
+      exact ⟨18, by omega, herr'⟩
 
 set_option linter.unusedSimpArgs false in
 theorem liqBorrow_run (m : M) (s1 : MarketState) (a : AccountState) (p : UInt64)

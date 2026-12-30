@@ -26,6 +26,23 @@ reachable frame states.
 namespace Spec
 open Kit
 
+set_option linter.unusedSimpArgs false
+
+/-- The `callPnl` division hypothesis is unconditional: both factors are `u64`. -/
+theorem pnl_hov_uncond (size : UInt64) :
+    ∀ d : UInt64, U128.ofU64 size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 d)) (U128.ofU64 size) = U128.ofU64 d := by
+  intro d hne
+  have hsz : size ≠ 0 := fun hz => hne (by rw [hz]; exact U128.ofU64_zero)
+  exact U128.div_mul_ofU64_of_ne hsz
+
+/-- The `callNotional` division hypothesis is unconditional: both factors are `u64`. -/
+theorem notional_hov_uncond (size price : UInt64) :
+    size ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 price)) (U128.ofU64 size) = U128.ofU64 price := by
+  intro hsz
+  exact U128.div_mul_ofU64_of_ne hsz
+
 /-- The nine local-call instruction arms with a call frame. -/
 def isLocalCallArm : Ins → Bool
   | .callPnl | .callEquity | .callFundingRate | .callFundingOwed
@@ -150,6 +167,224 @@ def CallSide (code : List Ins) (m : M) : Prop :=
               | none => step code m = .err (.moveAbort 0x20002)) ∧
             (∀ e : Err, exec f.callee f.fuel f.entry = .err e → step code m = .err e)
       else True
+
+/-! ## Per-call payloads and universal `CallSide` -/
+
+/-! ## The per-call payload and its reduction to the `frameFor_call*_at` statements -/
+
+/-- The two conclusions required by `CallSide` for a specific frame `f` at
+program `code`, machine `m`. -/
+def SidePayload (code : List Ins) (m : M) (f : CallFrame) : Prop :=
+  (∀ r : M, exec f.callee f.fuel f.entry = .ok r →
+      match f.returnTo f.entry r with
+      | some m' => step code m = .yield m'
+      | none => step code m = .err (.moveAbort 0x20002)) ∧
+  (∀ e : Err, exec f.callee f.fuel f.entry = .err e → step code m = .err e)
+
+/-- A `frameFor_call*_at`-style statement (`f.run` agrees with `step`) yields
+`SidePayload` by unfolding `CallFrame.run` and case-splitting the callee
+outcome and the splice function. -/
+theorem sidePayload_of_run {code : List Ins} {m : M} {f : CallFrame}
+    (h : match f.run with
+      | .ok m' => step code m = .yield m'
+      | .err e => step code m = .err e) :
+    SidePayload code m f := by
+  unfold CallFrame.run at h
+  constructor
+  · intro r hr
+    simp only [hr] at h
+    cases hret : f.returnTo f.entry r with
+    | none => simp only [hret] at h; exact h
+    | some m' => simp only [hret] at h; exact h
+  · intro e he
+    simp only [he] at h
+    exact h
+
+theorem payload_callPnl (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callPnl)
+    (hff : frameFor .callPnl m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ isLong price entry size t heq
+    have h := frameFor_callPnl_at size entry price isLong (pnl_hov_uncond size) code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+theorem payload_callEquity (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callEquity)
+    (hff : frameFor .callEquity m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ owed price isLong entry size coll t heq
+    have h := frameFor_callEquity_at coll size entry price owed isLong code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+theorem payload_callFundingRate (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callFundingRate)
+    (hff : frameFor .callFundingRate m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ fb short long t heq
+    have h := frameFor_callFundingRate_at long short fb code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+theorem payload_callFundingOwed (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callFundingOwed)
+    (hff : frameFor .callFundingOwed m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ entry acc size t heq
+    have h := frameFor_callFundingOwed_at size acc entry code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+theorem payload_callFundingDelta (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callFundingDelta)
+    (hff : frameFor .callFundingDelta m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ elapsed rate price t heq
+    have h := frameFor_callFundingDelta_at price rate elapsed code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+theorem payload_callNotional (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callNotional)
+    (hff : frameFor .callNotional m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ price size t heq
+    have h := frameFor_callNotional_at size price (notional_hov_uncond size price) code m t hlook heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+/-- `priceChecked` at an arbitrary program position.  Unlike
+`frameFor_callPriceChecked_at`, this is stated for an arbitrary `m.feed`
+(the callee reads `getD 0 0`, `getD 1 0`, `getD 2 0`, exactly as the summary
+arm does), so no `feed = [p, ts, ma]` shape restriction is needed. -/
+theorem payload_callPriceChecked (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callPriceChecked)
+    (hff : frameFor .callPriceChecked m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ t heq
+    injection hff' with hf
+    subst hf
+    apply sidePayload_of_run
+    have h := frame_callPriceChecked (m.feed.getD 0 0) (m.feed.getD 1 0) (m.feed.getD 2 0) m.now
+    obtain ⟨h0, hstale, hfresh⟩ := h
+    by_cases hp0 : m.feed.getD 0 0 = 0
+    · have hexec := h0 hp0
+      have hp0dec : decide (m.feed.getD 0 0 = 0) = true := decide_eq_true hp0
+      simp only [CallFrame.run, hexec, step, hlook, heq, hp0dec, decide_true,
+        Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+    · by_cases hOK : priceCheckedOK (m.feed.getD 0 0) (m.feed.getD 1 0) (m.feed.getD 2 0) m.now
+      · obtain ⟨r, hr, hrst, hrpc⟩ := hfresh hOK
+        have hOK' : m.feed.getD 0 0 ≠ 0 ∧ m.feed.getD 1 0 ≤ m.now ∧
+            m.now - m.feed.getD 1 0 ≤ m.feed.getD 2 0 := hOK
+        have hdec : decide (m.feed.getD 1 0 ≤ m.now ∧
+            m.now - m.feed.getD 1 0 ≤ m.feed.getD 2 0) = true :=
+          decide_eq_true ⟨hOK'.2.1, hOK'.2.2⟩
+        have hp0F : decide (m.feed.getD 0 0 = 0) = false := decide_eq_false_iff_not.mpr hp0
+        simp only [CallFrame.run, hr, hrst, hrpc, step, hlook, heq, hp0F, hdec,
+          decide_false, decide_true, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
+          List.cons_append, List.nil_append, Nat.reduceAdd]
+      · have hst := hstale hp0 hOK
+        have hdecF : decide (m.feed.getD 1 0 ≤ m.now ∧
+            m.now - m.feed.getD 1 0 ≤ m.feed.getD 2 0) = false := by
+          apply decide_eq_false_iff_not.mpr
+          intro hc
+          exact hOK ⟨hp0, hc.1, hc.2⟩
+        have hp0F : decide (m.feed.getD 0 0 = 0) = false := decide_eq_false_iff_not.mpr hp0
+        simp only [CallFrame.run, hst, step, hlook, heq, hp0F, hdecF,
+          decide_false, decide_true, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
+          Nat.reduceAdd]
+  · contradiction
+
+/-- `accrue` at an arbitrary program position, without any termination
+hypothesis: `Spec.frameAccrueTerm.accrue_terminates` splits on
+`accrueModel m.mkt price now`. -/
+theorem payload_callAccrue (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callAccrue)
+    (hff : frameFor .callAccrue m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ now price t heq
+    injection hff' with hf
+    subst hf
+    apply sidePayload_of_run
+    have hterm := accrue_terminates m.mkt price now
+    cases hm : accrueModel m.mkt price now with
+    | ok s' =>
+      rw [hm] at hterm
+      obtain ⟨r, hr, hr_mkt, hr_pc⟩ := hterm
+      unfold CallFrame.run
+      rw [hr]
+      dsimp only
+      simp only [step, hlook, heq, hm, hr_mkt]
+    | error e =>
+      rw [hm] at hterm
+      unfold CallFrame.run
+      rw [hterm]
+      dsimp only
+      simp only [step, hlook, heq, hm]
+  · contradiction
+
+theorem payload_callSettleClose (code : List Ins) (m : M) (f : CallFrame)
+    (hlook : code[m.pc]? = some .callSettleClose)
+    (hff : frameFor .callSettleClose m = some f) : SidePayload code m f := by
+  have hff' := hff
+  simp only [frameFor] at hff'
+  split at hff'
+  · rename_i _ price t heq
+    have h := frameFor_callSettleClose_at m.mkt m.acct price code m t hlook rfl rfl heq
+    rw [hff] at h
+    exact sidePayload_of_run h
+  · contradiction
+
+/-- All nine local-call cases are unconditional now that the summary
+`callFundingOwed`/`callFundingDelta` arms mirror the callee's `Mul` overflow
+checks: `CallSide code m` holds at every program position and machine state. -/
+theorem callSide_universal (code : List Ins) (m : M) : CallSide code m := by
+  unfold CallSide
+  cases hcode : code[m.pc]? with
+  | none => simp
+  | some ins =>
+    simp only [hcode]
+    by_cases hloc : isLocalCallArm ins = true
+    · simp only [hloc, ite_true]
+      cases hff : frameFor ins m with
+      | none => simp [hff]
+      | some f =>
+        simp only [hff]
+        cases ins with
+        | callPnl => exact payload_callPnl code m f hcode hff
+        | callEquity => exact payload_callEquity code m f hcode hff
+        | callFundingRate => exact payload_callFundingRate code m f hcode hff
+        | callFundingOwed => exact payload_callFundingOwed code m f hcode hff
+        | callFundingDelta => exact payload_callFundingDelta code m f hcode hff
+        | callNotional => exact payload_callNotional code m f hcode hff
+        | callPriceChecked => exact payload_callPriceChecked code m f hcode hff
+        | callAccrue => exact payload_callAccrue code m f hcode hff
+        | callSettleClose => exact payload_callSettleClose code m f hcode hff
+        | _ => simp [isLocalCallArm] at hloc
+    · simp [hloc]
 
 /-- The continuation after a frame returns `.ok r`, in terms of a supplied
 frame executor `run`. -/
@@ -882,14 +1117,14 @@ theorem frameExec_simulates_state (s : FrameState)
                   | done m' => simp only [hst] at hstep; cases hstep
                   | err e => simp only [hst] at hstep; cases hstep
 
-theorem frameExec_simulates (code : List Ins) (m : M) (fuel : Nat)
-    (hside : ∀ t : FrameState, ExecReach (frameInit code fuel m) t → CallSide t.code t.m) :
+theorem frameExec_simulates (code : List Ins) (m : M) (fuel : Nat) :
     frameExec (frameInit code fuel m) =
       match exec code fuel m with
       | .ok r => .ok r
       | .err e => .err e := by
   have hinv : InvState (frameInit code fuel m) := ⟨levelOK_two code, trivial⟩
-  have h := frameExec_simulates_state (frameInit code fuel m) hinv hside
+  have h := frameExec_simulates_state (frameInit code fuel m) hinv
+    (fun t _ => callSide_universal t.code t.m)
   unfold SimOK at h
   simp only [frameInit] at h ⊢
   cases hres : exec code fuel m with
@@ -902,27 +1137,22 @@ theorem frameExec_simulates (code : List Ins) (m : M) (fuel : Nat)
     rw [h]
 
 theorem frameExec_of_exec_ok (code : List Ins) (m : M) (fuel : Nat) (m' : M)
-    (hside : ∀ t : FrameState, ExecReach (frameInit code fuel m) t → CallSide t.code t.m)
     (h : exec code fuel m = .ok m') :
     frameExec (frameInit code fuel m) = .ok m' := by
-  have hs := frameExec_simulates code m fuel hside
+  have hs := frameExec_simulates code m fuel
   rw [h] at hs
   exact hs
 
 theorem frameExec_of_exec_err (code : List Ins) (m : M) (fuel : Nat) (e : Err)
-    (hside : ∀ t : FrameState, ExecReach (frameInit code fuel m) t → CallSide t.code t.m)
     (h : exec code fuel m = .err e) :
     frameExec (frameInit code fuel m) = .err e := by
-  have hs := frameExec_simulates code m fuel hside
+  have hs := frameExec_simulates code m fuel
   rw [h] at hs
   exact hs
 
 /-- End-to-end: every `open` model result is realized by the frame machine. -/
 theorem open_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
-    (p ts ma now size : UInt64) (isLong : Bool)
-    (hside : ∀ t : FrameState,
-      ExecReach (frameInit openProgram 310 (openInit s a present p ts ma now size isLong)) t →
-        CallSide t.code t.m) :
+    (p ts ma now size : UInt64) (isLong : Bool) :
     match openModel s a present p ts ma now size isLong with
     | .ok (mkt', a') =>
         ∃ m', frameExec (frameInit openProgram 310
@@ -938,12 +1168,12 @@ theorem open_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
     rw [hm] at h
     simp only [OpenExec] at h
     rcases h with ⟨m', hexec, hpc, hst, hmkt, hacct⟩
-    exact ⟨m', frameExec_of_exec_ok openProgram _ 310 m' hside hexec, hpc, hst, hmkt, hacct⟩
+    exact ⟨m', frameExec_of_exec_ok openProgram _ 310 m' hexec, hpc, hst, hmkt, hacct⟩
   | error e =>
     have h := open_exec s a present p ts ma now size isLong
     rw [hm] at h
     simp only [OpenExec] at h
-    exact frameExec_of_exec_err openProgram _ 310 e hside h
+    exact frameExec_of_exec_err openProgram _ 310 e h
 
 /-- End-to-end: every `liquidate` model result is realized by the frame machine. -/
 theorem liquidate_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
@@ -954,10 +1184,7 @@ theorem liquidate_frame_exec (s : MarketState) (a : AccountState) (present : Boo
           (notionalResult a.size p) = U128.ofU64 s1.mmrBps)
     (hmul100 : notionalResult a.size p = 0 ∨
       U128.div (U128.mul (notionalResult a.size p) (U128.ofU64 100))
-        (notionalResult a.size p) = U128.ofU64 100)
-    (hside : ∀ t : FrameState,
-      ExecReach (frameInit liquidateProgram 290
-        (liquidateInit s a present p ts ma now)) t → CallSide t.code t.m) :
+        (notionalResult a.size p) = U128.ofU64 100) :
     match liquidateModel s a present p ts ma now with
     | .ok (mkt', a', pay) =>
         ∃ m', frameExec (frameInit liquidateProgram 290
@@ -973,20 +1200,17 @@ theorem liquidate_frame_exec (s : MarketState) (a : AccountState) (present : Boo
     rw [hm] at h
     simp only [LiqExec] at h
     rcases h with ⟨m', hexec, hpc, hst, hmkt, hacct⟩
-    exact ⟨m', frameExec_of_exec_ok liquidateProgram _ 290 m' hside hexec,
+    exact ⟨m', frameExec_of_exec_ok liquidateProgram _ 290 m' hexec,
       hpc, hst, hmkt, hacct⟩
   | error e =>
     have h := liquidate_exec s a present p ts ma now hmulMMR hmul100
     rw [hm] at h
     simp only [LiqExec] at h
-    exact frameExec_of_exec_err liquidateProgram _ 290 e hside h
+    exact frameExec_of_exec_err liquidateProgram _ 290 e h
 
 /-- End-to-end: every `withdraw` model result is realized by the frame machine. -/
 theorem withdraw_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
-    (p ts ma now amount : UInt64)
-    (hside : ∀ t : FrameState,
-      ExecReach (frameInit withdrawProgram 200
-        (withdrawInit s a present p ts ma now amount)) t → CallSide t.code t.m) :
+    (p ts ma now amount : UInt64) :
     match withdrawModel s a present p ts ma now amount with
     | .ok (s', a') =>
         ∃ m', frameExec (frameInit withdrawProgram 200
@@ -1002,18 +1226,15 @@ theorem withdraw_frame_exec (s : MarketState) (a : AccountState) (present : Bool
     have h := withdraw_exec s a present p ts ma now amount
     rw [hm] at h
     rcases h with ⟨m', hexec, hpc, hst, hmkt, hacct, hpres⟩
-    exact ⟨m', frameExec_of_exec_ok withdrawProgram _ 200 m' hside hexec,
+    exact ⟨m', frameExec_of_exec_ok withdrawProgram _ 200 m' hexec,
       hpc, hst, hmkt, hacct, hpres⟩
   | error e =>
     have h := withdraw_exec s a present p ts ma now amount
     rw [hm] at h
-    exact frameExec_of_exec_err withdrawProgram _ 200 e hside h
+    exact frameExec_of_exec_err withdrawProgram _ 200 e h
 
 /-- End-to-end: every `settle_close` model result is realized by the frame machine. -/
-theorem settleClose_frame_exec (s : MarketState) (a : AccountState) (price : UInt64)
-    (hside : ∀ t : FrameState,
-      ExecReach (frameInit settleCloseProgram 246 (scEntry s a true price)) t →
-        CallSide t.code t.m) :
+theorem settleClose_frame_exec (s : MarketState) (a : AccountState) (price : UInt64) :
     match settleCloseModel s a price with
     | .ok (mkt', pay) =>
         ∃ m', frameExec (frameInit settleCloseProgram 246 (scEntry s a true price)) = .ok m' ∧
@@ -1028,12 +1249,12 @@ theorem settleClose_frame_exec (s : MarketState) (a : AccountState) (price : UIn
     rw [hm] at h
     simp only [ExecOutcome] at h
     rcases h with ⟨m', hexec, hpc, hst, hmkt, hacct⟩
-    exact ⟨m', frameExec_of_exec_ok settleCloseProgram _ 246 m' hside hexec,
+    exact ⟨m', frameExec_of_exec_ok settleCloseProgram _ 246 m' hexec,
       hpc, hst, hmkt, hacct⟩
   | error e =>
     have h := settleClose_exec s a price
     rw [hm] at h
     simp only [ExecOutcome] at h
-    exact frameExec_of_exec_err settleCloseProgram _ 246 e hside h
+    exact frameExec_of_exec_err settleCloseProgram _ 246 e h
 
 end Spec

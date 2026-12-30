@@ -145,9 +145,6 @@ structure CallArmCoverage where
            | .err e => step [Ins.callFundingRate] m = .err e)
        | none => False)
   fundingOwed : ∀ (size : UInt64) (acc entry : U128),
-    (U128.ofU64 size ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
-        U128.sub acc entry) →
     ∀ (m : M) (t : List Operand), m.pc = 0 →
       m.stack = .u128 entry :: .u128 acc :: .u64 size :: t →
       (match frameFor .callFundingOwed m with
@@ -156,11 +153,6 @@ structure CallArmCoverage where
            | .err e => step [Ins.callFundingOwed] m = .err e)
        | none => False)
   fundingDelta : ∀ (price rate elapsed : UInt64),
-    (U128.ofU64 price ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate) →
-    (U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 →
-      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
-        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed) →
     ∀ (m : M) (t : List Operand), m.pc = 0 →
       m.stack = .u64 elapsed :: .u64 rate :: .u64 price :: t →
       (match frameFor .callFundingDelta m with
@@ -299,9 +291,6 @@ structure CallArmCoverageAt where
            | .err e => step code m = .err e)
        | none => False)
   fundingOwed : ∀ (size : UInt64) (acc entry : U128),
-    (U128.ofU64 size ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
-        U128.sub acc entry) →
     ∀ (code : List Ins) (m : M) (t : List Operand),
       code[m.pc]? = some .callFundingOwed →
       m.stack = .u128 entry :: .u128 acc :: .u64 size :: t →
@@ -311,11 +300,6 @@ structure CallArmCoverageAt where
            | .err e => step code m = .err e)
        | none => False)
   fundingDelta : ∀ (price rate elapsed : UInt64),
-    (U128.ofU64 price ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate) →
-    (U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 →
-      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
-        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed) →
     ∀ (code : List Ins) (m : M) (t : List Operand),
       code[m.pc]? = some .callFundingDelta →
       m.stack = .u64 elapsed :: .u64 rate :: .u64 price :: t →

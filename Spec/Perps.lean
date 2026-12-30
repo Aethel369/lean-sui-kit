@@ -72,6 +72,33 @@ theorem fundingDelta_exec (price rate elapsed : UInt64)
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
         hp, ite_false, hA, ite_true, ha, hB, h10, hden, hdd, Nat.reduceAdd]
 
+set_option linter.unusedSimpArgs false in
+/-- When the second `funding_delta` product wraps modulo `2^128`, the program
+aborts in the second `Mul` arm with `arithmeticOverflow`. -/
+theorem fundingDelta_exec_overflow (price rate elapsed : UInt64)
+    (hf1 : U128.ofU64 price ≠ 0 →
+      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate)
+    (hf2 : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 ∧
+      U128.div
+        (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) ≠ U128.ofU64 elapsed) :
+    exec fundingDeltaProgram 13 (callArgs [price, rate, elapsed]) = .err .arithmeticOverflow := by
+  have h10 : U128.ofNat 10000 ≠ 0 := U128.ofNat_ne_zero (n := 10000) (by decide)
+  have ha := hf2.1
+  have hB := hf2.2
+  have hp : U128.ofU64 price ≠ 0 := by
+    intro hp0
+    apply ha
+    rw [hp0, U128.zero_mul]
+  have hA := hf1 hp
+  have hBF : (U128.div
+      (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+      (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed) = False :=
+    eq_false hB
+  simp (config := { maxSteps := 4000000 }) only [exec, fundingDeltaProgram, callArgs, step, List.map_cons, List.map_nil,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+    hp, ite_false, hA, ite_true, ha, hBF, Nat.reduceAdd]
+
 /-- The bytecode result of `notional_of`, read as a `Nat`, is `size * price / 1000000` whenever the product fits
 in 128 bits (the condition under which `Mul` does not abort). -/
 theorem notional_val_eq (size price : UInt64) (h : size.toNat * price.toNat < 2 ^ 128) :
@@ -158,6 +185,29 @@ theorem fundingOwed_exec (size : UInt64) (acc entry : U128)
           decide_true, hsubF, hne, hmul, fundingOwedCore, h10, hgt, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_false, ite_true,
           Nat.reduceAdd]
         exact ⟨trivial, trivial⟩
+
+set_option linter.unusedSimpArgs false in
+/-- The overlarge `fundingOwed` product makes the callee abort in the `Mul`
+step arm: `exec fundingOwedProgram 40 (owedInit ...)` is
+`.err .arithmeticOverflow`. -/
+theorem fundingOwed_exec_overflow (size : UInt64) (acc entry : U128)
+    (hgt : ¬ acc ≤ entry) (hsz : size ≠ 0)
+    (hfail : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) ≠
+      U128.sub acc entry) :
+    exec fundingOwedProgram 40 (owedInit size acc entry) = .err .arithmeticOverflow := by
+  have hb : decide (acc ≤ entry) = false := decide_eq_false_iff_not.mpr hgt
+  have hsz' : (size == 0) = false := by
+    cases hh : (size == 0)
+    · rfl
+    · exact absurd (beq_iff_eq.mp hh) hsz
+  have hsubF : U128.subOverflow acc entry = false := U128.subOverflow_eq_false_of_not_le hgt
+  have hne : U128.ofU64 size ≠ 0 := fun hc => hsz ((U128.ofU64_eq_zero_iff size).mp hc)
+  have hfailF : (U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
+      U128.sub acc entry) = False := eq_false hfail
+  simp (config := { maxSteps := 4000000 }) only [exec, fundingOwedProgram, owedInit, step,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hb,
+    hsz', hsubF, hne, hfailF, decide_true, decide_false, Bool.not_true, Bool.not_false,
+    Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
 
 /-- `perps::market::pnl_of(size : u64, entry : u64, mark : u64, is_long : bool) : u64`, 44 instructions. -/
 def pnlProgram : List Ins :=
@@ -567,33 +617,17 @@ theorem accrue_exec (s : MarketState) (price now : UInt64) :
       rw [ite_eq_left htot]
       unfold accrueStep accrueDelta
       rw [hel]
-      by_cases hlo : s.shortSize < s.longSize
-      · have hlob : decide (s.shortSize < s.longSize) = true := decide_eq_true hlo
-        rw [ite_eq_left hlo]
-        cases hov : U128.addOverflow s.fundingLong
-            (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
-        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-          intro m hm
-          injection hm with hm'
-          subst hm'
-          exact ⟨rfl, rfl⟩
-        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-      · have hlob : decide (s.shortSize < s.longSize) = false := decide_eq_false_iff_not.mpr hlo
-        rw [ite_eq_right hlo]
-        by_cases hsh : s.longSize < s.shortSize
-        · have hshb : decide (s.longSize < s.shortSize) = true := decide_eq_true hsh
-          rw [ite_eq_left hsh]
-          cases hov : U128.addOverflow s.fundingShort
+      by_cases hds : fundingDeltaSafe price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs)
+      · rw [ite_eq_left hds]
+        have hdelta_ok := fundingDeltaStep_eq_ok_of_safe hds
+        by_cases hlo : s.shortSize < s.longSize
+        · have hlob : decide (s.shortSize < s.longSize) = true := decide_eq_true hlo
+          rw [ite_eq_left hlo]
+          cases hov : U128.addOverflow s.fundingLong
               (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
           · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
               List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              hovT, htotb, hdelta_ok, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
               Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
             intro m hm
             injection hm with hm'
@@ -601,18 +635,43 @@ theorem accrue_exec (s : MarketState) (price now : UInt64) :
             exact ⟨rfl, rfl⟩
           · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
               List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              hovT, htotb, hdelta_ok, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
               Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-        · have hshb : decide (s.longSize < s.shortSize) = false := decide_eq_false_iff_not.mpr hsh
-          rw [ite_eq_right hsh]
-          simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hshb, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-          intro m hm
-          injection hm with hm'
-          subst hm'
-          exact ⟨rfl, rfl⟩
+        · have hlob : decide (s.shortSize < s.longSize) = false := decide_eq_false_iff_not.mpr hlo
+          rw [ite_eq_right hlo]
+          by_cases hsh : s.longSize < s.shortSize
+          · have hshb : decide (s.longSize < s.shortSize) = true := decide_eq_true hsh
+            rw [ite_eq_left hsh]
+            cases hov : U128.addOverflow s.fundingShort
+                (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
+            · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+                List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+                hovT, htotb, hdelta_ok, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+                Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+              intro m hm
+              injection hm with hm'
+              subst hm'
+              exact ⟨rfl, rfl⟩
+            · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+                List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+                hovT, htotb, hdelta_ok, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+                Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+          · have hshb : decide (s.longSize < s.shortSize) = false := decide_eq_false_iff_not.mpr hsh
+            rw [ite_eq_right hsh]
+            simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+              List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+              hovT, htotb, hdelta_ok, hlob, hshb, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+            intro m hm
+            injection hm with hm'
+            subst hm'
+            exact ⟨rfl, rfl⟩
+      · rw [ite_eq_right hds]
+        have hdelta_err := fundingDeltaStep_eq_err_of_not_safe hds
+        simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+          hovT, htotb, hdelta_err, decide_true, decide_false, Bool.not_true, Bool.not_false,
+          Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     · have htotb : decide ((0 : U128) < U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)) = false := by
         apply decide_eq_false_iff_not.mpr
         unfold accrueTotal at htot; exact htot
@@ -731,25 +790,50 @@ def settleCalcInit (s : MarketState) (a : AccountState) (price : UInt64) : M :=
 
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 4000000 in
-theorem settleCalc_exec (s : MarketState) (a : AccountState) (price : UInt64) :
+theorem settleCalc_exec (s : MarketState) (a : AccountState) (price : UInt64)
+    (hsafe : fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry) :
     match exec settleCalcProgram 60 (settleCalcInit s a price) with
     | .ok m => m.pc = 79 ∧ m.stack = [] ∧
         m.locals[15]? = some (.u64 (fundingOwedResult a.size (settleAccNow s a) a.fundingEntry)) ∧
         m.locals[12]? = some (.u64 (pnlResult a.size a.entryPrice price a.isLong)) ∧
         m.locals[13]? = some (.u64 (pnlResult a.size price a.entryPrice a.isLong))
     | .err _ => False := by
-  unfold settleAccNow
+  unfold settleAccNow at hsafe ⊢
   cases ha : a.isLong
-  · simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+  · simp only [ha, Bool.false_eq_true, ite_false] at hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafe
+    simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
       MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
-      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd]
+      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd, hstep]
     simp
-  · simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+  · simp only [ha, ite_true] at hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafe
+    simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
       MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
       List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
-      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd]
+      Bool.false_eq_true, ite_false, Option.some.injEq, Nat.reduceAdd, hstep]
     simp
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+theorem settleCalc_exec_overflow (s : MarketState) (a : AccountState) (price : UInt64)
+    (hnot : ¬ fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry) :
+    exec settleCalcProgram 60 (settleCalcInit s a price) = .err .arithmeticOverflow := by
+  unfold settleAccNow at hnot
+  cases ha : a.isLong
+  · simp only [ha, Bool.false_eq_true, ite_false] at hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+    simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+      MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
+      Bool.false_eq_true, ite_false, Nat.reduceAdd, hstep]
+  · simp only [ha, ite_true] at hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+    simp (config := { maxSteps := 4000000 }) only [exec, settleCalcProgram, settleCalcInit, step,
+      MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.set_cons_zero, List.set_cons_succ, ha, ite_true, Bool.not_true, Bool.not_false,
+      Bool.false_eq_true, ite_false, Nat.reduceAdd, hstep]
 
 /-! ## `Balance<SUI>` conservation over the machine -/
 
@@ -1301,7 +1385,8 @@ def withdrawLedgerInit (s : MarketState) (a : AccountState) (amount : UInt64) : 
 set_option linter.unusedSimpArgs false in
 set_option maxRecDepth 4000 in
 theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt64)
-    (hgt : withdrawOwed s a < a.collateral) :
+    (hgt : withdrawOwed s a < a.collateral)
+    (hsafe : fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry) :
     match exec withdrawLedgerProgram 70 (withdrawLedgerInit s a amount) with
     | .ok m => m.stack = [] ∧ m.mkt = s ∧ m.acct = a ∧
         m.locals[2]? = some (.u64 amount) ∧ m.locals[15]? = some .acctVal ∧
@@ -1312,9 +1397,13 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
          (decide (amount ≤ withdrawFree s a) = false ∧ m.pc = 98))
     | .err _ => False := by
   unfold withdrawOwed withdrawAccNow at hgt
+  unfold withdrawAccNow at hsafe
   cases ha : a.isLong with
   | true =>
     have hg : fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral := by simpa [ha] using hgt
+    have hsafeL : fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafeL
     have hgd : decide (fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingLong a.fundingEntry) := by
@@ -1340,7 +1429,7 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
       simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
         MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-        ha, hd, hdl, hgd, hgt, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ha, hd, hdl, hgd, hgt, hstep, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
         ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
     | false =>
@@ -1354,11 +1443,14 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
       simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
         MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-        ha, hd, hdl, hgd, hgt, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ha, hd, hdl, hgd, hgt, hstep, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
         ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
   | false =>
     have hg : fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral := by simpa [ha] using hgt
+    have hsafeL : fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafeL
     have hgd : decide (fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingShort a.fundingEntry) := by
@@ -1384,7 +1476,7 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
       simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
         MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-        ha, hd, hdl, hgd, hgt, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ha, hd, hdl, hgd, hgt, hstep, ite_eq_right hneg, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
         ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
     | false =>
@@ -1398,9 +1490,35 @@ theorem withdrawLedger_exec (s : MarketState) (a : AccountState) (amount : UInt6
       simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
         MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
         List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-        ha, hd, hdl, hgd, hgt, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
+        ha, hd, hdl, hgd, hgt, hstep, ite_eq_left hpos, ite_eq_right hcn, ite_eq_right hltn, decide_true, decide_false,
         ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
       simp (config := { maxSteps := 4000000 })
+
+set_option linter.unusedSimpArgs false in
+set_option maxRecDepth 4000 in
+theorem withdrawLedger_exec_overflow (s : MarketState) (a : AccountState) (amount : UInt64)
+    (hnot : ¬ fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry) :
+    exec withdrawLedgerProgram 70 (withdrawLedgerInit s a amount) = .err .arithmeticOverflow := by
+  unfold withdrawAccNow at hnot
+  cases ha : a.isLong with
+  | true =>
+    have hnotL : ¬ fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [ha] using hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnotL
+    simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+      MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
+  | false =>
+    have hnotS : ¬ fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [ha] using hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnotS
+    simp (config := { maxSteps := 6000000 }) only [exec, withdrawLedgerProgram, withdrawLedgerInit, step,
+      MarketState.read, AccountState.read, withdrawAccNow, withdrawOwed, withdrawFree,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true,
+      Bool.not_true, Bool.not_false, Nat.reduceAdd]
 
 /-- `withdraw` instructions 135–171: `table::borrow_mut` of the caller's `Account` (local 7), `collateral := kept`,
 `funding_entry := long_acc/short_acc` by the `is_long` branch, `coin::take` from `Market.vault` into `out` (local 12),

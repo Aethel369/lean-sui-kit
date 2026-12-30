@@ -86,12 +86,10 @@ theorem frameFor_callFundingRate_at (long short fb : UInt64)
     rw [hres] at hf
     exact hf.elim
 
-/- `callFundingOwed` frame at an arbitrary program position. -/
+/- `callFundingOwed` frame at an arbitrary program position, unconditional:
+the summary arm now mirrors the callee's `Mul` overflow check. -/
 set_option linter.unusedSimpArgs false in
 theorem frameFor_callFundingOwed_at (size : UInt64) (acc entry : U128)
-    (hov : U128.ofU64 size ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
-        U128.sub acc entry)
     (code : List Ins) (m : M) (t : List Operand)
     (hlook : code[m.pc]? = some .callFundingOwed)
     (hstk : m.stack = .u128 entry :: .u128 acc :: .u64 size :: t) :
@@ -100,25 +98,39 @@ theorem frameFor_callFundingOwed_at (size : UInt64) (acc entry : U128)
          | .ok m' => step code m = .yield m'
          | .err e => step code m = .err e)
      | none => False) := by
-  have hf := frame_callFundingOwed size acc entry hov
+  have hf := frame_callFundingOwed size acc entry
   cases hres : exec fundingOwedProgram 40 (owedInit size acc entry) with
   | ok r =>
     rw [hres] at hf
     obtain ⟨hst, _, _⟩ := hf
-    simp only [step, hlook, frameFor, hstk, CallFrame.run, hres, hst,
-      List.cons_append, List.nil_append]
+    by_cases hmul : fundingOwedSafe size acc entry
+    · have hstep := fundingOwedStep_eq_ok_of_safe hmul
+      simp only [step, hlook, frameFor, hstk, CallFrame.run, hres, hst, hstep,
+        List.cons_append, List.nil_append]
+    · have hszU : U128.ofU64 size ≠ 0 := fun hz => hmul (Or.inl hz)
+      have hfail : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) ≠
+          U128.sub acc entry := fun hd => hmul (Or.inr hd)
+      have hsz : size ≠ 0 := fun hz => hszU (by rw [hz]; exact U128.ofU64_zero)
+      have hgt : ¬ acc ≤ entry := by
+        intro hle
+        apply hfail
+        have hzero : U128.sub acc entry = 0 := U128.sub_eq_zero_of_le hle
+        rw [hzero, U128.mul_zero]
+        apply Fin.ext
+        simp [U128.div]
+      have hoverr := fundingOwed_exec_overflow size acc entry hgt hsz hfail
+      rw [hoverr] at hres
+      cases hres
   | err e =>
     rw [hres] at hf
-    exact hf.elim
+    obtain ⟨he, hszU, hfail, _⟩ := hf
+    subst he
+    have hstep := fundingOwedStep_eq_err hszU hfail
+    simp only [step, hlook, frameFor, hstk, CallFrame.run, hres, hstep]
 
-/- `callFundingDelta` frame at an arbitrary program position. -/
+/- `callFundingDelta` frame at an arbitrary program position, unconditional. -/
 set_option linter.unusedSimpArgs false in
 theorem frameFor_callFundingDelta_at (price rate elapsed : UInt64)
-    (h1 : U128.ofU64 price ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate)
-    (h2 : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 →
-      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
-        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed)
     (code : List Ins) (m : M) (t : List Operand)
     (hlook : code[m.pc]? = some .callFundingDelta)
     (hstk : m.stack = .u64 elapsed :: .u64 rate :: .u64 price :: t) :
@@ -127,10 +139,36 @@ theorem frameFor_callFundingDelta_at (price rate elapsed : UInt64)
          | .ok m' => step code m = .yield m'
          | .err e => step code m = .err e)
      | none => False) := by
-  have hf := frame_callFundingDelta price rate elapsed h1 h2
-  obtain ⟨hok, _⟩ := hf
-  simp only [step, hlook, frameFor, hstk, CallFrame.run, hok,
-    List.cons_append, List.nil_append]
+  have hf := frame_callFundingDelta price rate elapsed
+  cases hres : exec fundingDeltaProgram 13 (callArgs [price, rate, elapsed]) with
+  | ok r =>
+    rw [hres] at hf
+    obtain ⟨hr, hstep⟩ := hf
+    subst hr
+    by_cases hmul : fundingDeltaSafe price rate elapsed
+    · have hst := fundingDeltaStep_eq_ok_of_safe hmul
+      simp only [step, hlook, frameFor, hstk, CallFrame.run, hres, hst,
+        List.cons_append, List.nil_append]
+    · have hpz : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 :=
+        fun hz => hmul (Or.inl hz)
+      have hfail : U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate))
+            (U128.ofU64 elapsed)) (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) ≠
+          U128.ofU64 elapsed := fun hd => hmul (Or.inr hd)
+      have h1 : U128.ofU64 price ≠ 0 →
+          U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) =
+            U128.ofU64 rate := by
+        intro hp
+        have hp' : price ≠ 0 := fun hz => hp (by rw [hz]; exact U128.ofU64_zero)
+        exact U128.div_mul_ofU64_of_ne hp'
+      have hoverr := fundingDelta_exec_overflow price rate elapsed h1 ⟨hpz, hfail⟩
+      rw [hoverr] at hres
+      cases hres
+  | err e =>
+    rw [hres] at hf
+    obtain ⟨he, hpz, hfail, _⟩ := hf
+    subst he
+    have hstep := fundingDeltaStep_eq_err hpz hfail
+    simp only [step, hlook, frameFor, hstk, CallFrame.run, hres, hstep]
 
 /- `callNotional` frame at an arbitrary program position. -/
 set_option linter.unusedSimpArgs false in

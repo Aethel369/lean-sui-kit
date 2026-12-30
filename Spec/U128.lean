@@ -88,6 +88,14 @@ def addOverflow (a b : U128) : Bool := decide ((add a b).val < a.val)
 /-- The underflow test of `u128` `Sub` as the machine evaluates it. -/
 def subOverflow (a b : U128) : Bool := decide (a < b)
 
+/-- When `a ≤ b`, wrapping `u128` subtraction gives `0` (this is the early
+`acc_now ≤ funding_entry` branch of `funding_owed_of`). -/
+theorem sub_eq_zero_of_le {a b : U128} (h : a ≤ b) : sub a b = 0 := by
+  apply Fin.ext
+  show (a.val - b.val) % 2 ^ 128 = (0 : U128).val
+  have hv : a.val ≤ b.val := by simpa [Fin.le_def] using h
+  rw [show (0 : U128).val = 0 from rfl, Nat.sub_eq_zero_of_le hv, Nat.zero_mod]
+
 /-- When `a ≤ b` fails, `a - b` in the VM does not underflow. -/
 theorem subOverflow_eq_false_of_not_le {a b : U128} (h : ¬ a ≤ b) : subOverflow a b = false := by
   unfold subOverflow

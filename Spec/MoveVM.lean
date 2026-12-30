@@ -587,12 +587,16 @@ def step (code : List Ins) (m : M) : Step :=
     | .callFundingOwed =>
       match m.stack with
       | .u128 fe :: .u128 acc :: .u64 size :: t =>
-        .yield { m with stack := .u64 (fundingOwedResult size acc fe) :: t, pc := m.pc + 1 }
+        match fundingOwedStep size acc fe with
+        | .ok v => .yield { m with stack := .u64 v :: t, pc := m.pc + 1 }
+        | .error e => .err e
       | _ => .err (.moveAbort 0x20002)
     | .callFundingDelta =>
       match m.stack with
       | .u64 elapsed :: .u64 rate :: .u64 price :: t =>
-        .yield { m with stack := .u128 (fundingDeltaResult price rate elapsed) :: t, pc := m.pc + 1 }
+        match fundingDeltaStep price rate elapsed with
+        | .ok v => .yield { m with stack := .u128 v :: t, pc := m.pc + 1 }
+        | .error e => .err e
       | _ => .err (.moveAbort 0x20002)
     | .callTsMs =>
       -- `Call clock::timestamp_ms(&Clock)`: pops the clock reference, pushes the timestamp it holds.

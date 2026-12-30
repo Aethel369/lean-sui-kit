@@ -48,43 +48,52 @@ theorem accrue_terminates (s : MarketState) (price now : UInt64) :
       rw [ite_eq_left htot]
       unfold accrueStep accrueDelta
       rw [hel]
-      by_cases hlo : s.shortSize < s.longSize
-      · have hlob : decide (s.shortSize < s.longSize) = true := decide_eq_true hlo
-        rw [ite_eq_left hlo]
-        cases hov : U128.addOverflow s.fundingLong
-            (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
-        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-          exact ⟨_, rfl, rfl, rfl⟩
-        · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-      · have hlob : decide (s.shortSize < s.longSize) = false := decide_eq_false_iff_not.mpr hlo
-        rw [ite_eq_right hlo]
-        by_cases hsh : s.longSize < s.shortSize
-        · have hshb : decide (s.longSize < s.shortSize) = true := decide_eq_true hsh
-          rw [ite_eq_left hsh]
-          cases hov : U128.addOverflow s.fundingShort
+      by_cases hds : fundingDeltaSafe price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs)
+      · rw [ite_eq_left hds]
+        have hdelta_ok := fundingDeltaStep_eq_ok_of_safe hds
+        by_cases hlo : s.shortSize < s.longSize
+        · have hlob : decide (s.shortSize < s.longSize) = true := decide_eq_true hlo
+          rw [ite_eq_left hlo]
+          cases hov : U128.addOverflow s.fundingLong
               (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
           · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
               List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              hovT, htotb, hdelta_ok, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
               Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
             exact ⟨_, rfl, rfl, rfl⟩
           · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
               List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-              hovT, htotb, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              hovT, htotb, hdelta_ok, hlob, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
               Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-        · have hshb : decide (s.longSize < s.shortSize) = false := decide_eq_false_iff_not.mpr hsh
-          rw [ite_eq_right hsh]
-          simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
-            List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
-            hovT, htotb, hlob, hshb, decide_true, decide_false, Bool.not_true, Bool.not_false,
-            Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
-          exact ⟨_, rfl, rfl, rfl⟩
+        · have hlob : decide (s.shortSize < s.longSize) = false := decide_eq_false_iff_not.mpr hlo
+          rw [ite_eq_right hlo]
+          by_cases hsh : s.longSize < s.shortSize
+          · have hshb : decide (s.longSize < s.shortSize) = true := decide_eq_true hsh
+            rw [ite_eq_left hsh]
+            cases hov : U128.addOverflow s.fundingShort
+                (fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (now - s.lastFundingMs))
+            · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+                List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+                hovT, htotb, hdelta_ok, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+                Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+              exact ⟨_, rfl, rfl, rfl⟩
+            · simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+                List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+                hovT, htotb, hdelta_ok, hlob, hshb, hov, decide_true, decide_false, Bool.not_true, Bool.not_false,
+                Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+          · have hshb : decide (s.longSize < s.shortSize) = false := decide_eq_false_iff_not.mpr hsh
+            rw [ite_eq_right hsh]
+            simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write, List.getElem?_cons_zero,
+              List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+              hovT, htotb, hdelta_ok, hlob, hshb, decide_true, decide_false, Bool.not_true, Bool.not_false,
+              Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
+            exact ⟨_, rfl, rfl, rfl⟩
+      · rw [ite_eq_right hds]
+        have hdelta_err := fundingDeltaStep_eq_err_of_not_safe hds
+        simp (config := { maxSteps := 4000000 }) only [exec, accrueProgram, accrueInit, step, MarketState.read, MarketState.write,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, hltb, hpostb, hsubE,
+          hovT, htotb, hdelta_err, decide_true, decide_false, Bool.not_true, Bool.not_false,
+          Bool.false_eq_true, ite_false, ite_true, Nat.reduceAdd]
     · have htotb : decide ((0 : U128) < U128.add (U128.ofU64 s.longSize) (U128.ofU64 s.shortSize)) = false := by
         apply decide_eq_false_iff_not.mpr
         unfold accrueTotal at htot; exact htot

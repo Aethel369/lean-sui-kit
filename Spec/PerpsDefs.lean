@@ -101,10 +101,136 @@ def fundingOwedResult (size : UInt64) (acc entry : U128) : UInt64 :=
     (U128.ofNat 18446744073709551615).toU64
   else (fundingOwedCore size acc entry).toU64
 
+/-- The VM's checked `u128` multiplication (the `Mul` step arm): when the left
+factor is zero the arm yields zero; otherwise it yields the product only when
+dividing it back by the left factor recovers the right factor, and aborts with
+`arithmeticOverflow` when the product wraps modulo `2^128`. -/
+def mulU128 (a b : U128) : Except Err U128 :=
+  if a = 0 then .ok 0
+  else if U128.div (U128.mul a b) a = b then .ok (U128.mul a b)
+  else .error .arithmeticOverflow
+
+/-- The summary semantics of `callFundingOwed` (and of the callee
+`funding_owed_of`): it aborts with `arithmeticOverflow` exactly when the `u128`
+product of `ofU64 size` and `sub acc entry` wraps. -/
+def fundingOwedStep (size : UInt64) (acc entry : U128) : Except Err UInt64 :=
+  match mulU128 (U128.ofU64 size) (U128.sub acc entry) with
+  | .ok _ => .ok (fundingOwedResult size acc entry)
+  | .error e => .error e
+
+/-- The summary semantics of `callFundingDelta` (and of the callee
+`funding_delta`): both `u128` products are checked by the VM's `Mul` arm. -/
+def fundingDeltaStep (price rate elapsed : UInt64) : Except Err U128 :=
+  match mulU128 (U128.ofU64 price) (U128.ofU64 rate) with
+  | .error e => .error e
+  | .ok p =>
+    match mulU128 p (U128.ofU64 elapsed) with
+    | .error e => .error e
+    | .ok _ => .ok (fundingDeltaResult price rate elapsed)
+
+theorem fundingOwedStep_eq_ok (size : UInt64) (acc entry : U128)
+    (h : U128.ofU64 size = 0 ∨
+      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
+        U128.sub acc entry) :
+    fundingOwedStep size acc entry = .ok (fundingOwedResult size acc entry) := by
+  unfold fundingOwedStep mulU128
+  by_cases hz : U128.ofU64 size = 0
+  · simp [hz]
+  · have hd : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry))
+        (U128.ofU64 size) = U128.sub acc entry := h.resolve_left hz
+    simp [hz, hd]
+
+theorem fundingOwedStep_eq_err {size : UInt64} {acc entry : U128}
+    (hsz : U128.ofU64 size ≠ 0)
+    (hfail : U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) ≠
+      U128.sub acc entry) :
+    fundingOwedStep size acc entry = .error .arithmeticOverflow := by
+  unfold fundingOwedStep mulU128
+  simp [hsz, hfail]
+
+theorem fundingDeltaStep_eq_ok (price rate elapsed : UInt64)
+    (h : U128.mul (U128.ofU64 price) (U128.ofU64 rate) = 0 ∨
+      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed) :
+    fundingDeltaStep price rate elapsed = .ok (fundingDeltaResult price rate elapsed) := by
+  unfold fundingDeltaStep
+  by_cases hp : U128.ofU64 price = 0
+  · simp [mulU128, hp]
+  · have hp' : price ≠ 0 := fun hz => hp (by rw [hz]; exact U128.ofU64_zero)
+    have hdiv1 := U128.div_mul_ofU64_of_ne (a := price) (b := rate) hp'
+    by_cases hz : U128.mul (U128.ofU64 price) (U128.ofU64 rate) = 0
+    · have hdiv0 : U128.div 0 (U128.ofU64 price) = U128.ofU64 rate := by
+        rw [← hz]; exact hdiv1
+      simp [mulU128, hp, hdiv0, hz]
+    · have hd2 : U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate))
+          (U128.ofU64 elapsed)) (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) =
+          U128.ofU64 elapsed := h.resolve_left hz
+      simp [mulU128, hp, hdiv1, hz, hd2]
+
+theorem fundingDeltaStep_eq_err {price rate elapsed : UInt64}
+    (hpz : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0)
+    (hfail : U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate))
+        (U128.ofU64 elapsed)) (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) ≠
+      U128.ofU64 elapsed) :
+    fundingDeltaStep price rate elapsed = .error .arithmeticOverflow := by
+  unfold fundingDeltaStep
+  have hp : U128.ofU64 price ≠ 0 := by
+    intro hz
+    apply hpz
+    rw [hz, U128.zero_mul]
+  have hp' : price ≠ 0 := fun hz => hp (by rw [hz]; exact U128.ofU64_zero)
+  have hdiv1 := U128.div_mul_ofU64_of_ne (a := price) (b := rate) hp'
+  have hmulne : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 := hpz
+  simp [mulU128, hp, hdiv1, hmulne, hfail]
+
 
 /-- `notional_of(size, price) : u128`: `size * price / 1000000`. -/
 def notionalResult (size price : UInt64) : U128 :=
   U128.div (U128.mul (U128.ofU64 size) (U128.ofU64 price)) (U128.ofNat 1000000)
+
+/-- No-wrap condition of the `fundingOwed` call: either the size factor is zero
+(the callee takes its early zero branch) or the division check recovers
+`acc - entry`. -/
+def fundingOwedSafe (size : UInt64) (acc entry : U128) : Prop :=
+  U128.ofU64 size = 0 ∨
+    U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
+      U128.sub acc entry
+
+/-- No-wrap condition of the `fundingDelta` call: the product `price * rate`
+is zero (the second multiplication yields zero without a check) or the second
+division check recovers `elapsed`. -/
+def fundingDeltaSafe (price rate elapsed : UInt64) : Prop :=
+  U128.mul (U128.ofU64 price) (U128.ofU64 rate) = 0 ∨
+    U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
+      (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed
+
+instance fundingOwedSafeDecidable (size : UInt64) (acc entry : U128) :
+    Decidable (fundingOwedSafe size acc entry) := by
+  unfold fundingOwedSafe; infer_instance
+
+instance fundingDeltaSafeDecidable (price rate elapsed : UInt64) :
+    Decidable (fundingDeltaSafe price rate elapsed) := by
+  unfold fundingDeltaSafe; infer_instance
+
+theorem fundingOwedStep_eq_ok_of_safe {size : UInt64} {acc entry : U128}
+    (h : fundingOwedSafe size acc entry) :
+    fundingOwedStep size acc entry = .ok (fundingOwedResult size acc entry) :=
+  fundingOwedStep_eq_ok size acc entry h
+
+theorem fundingOwedStep_eq_err_of_not_safe {size : UInt64} {acc entry : U128}
+    (h : ¬ fundingOwedSafe size acc entry) :
+    fundingOwedStep size acc entry = .error .arithmeticOverflow :=
+  fundingOwedStep_eq_err (fun hz => h (Or.inl hz)) (fun hd => h (Or.inr hd))
+
+theorem fundingDeltaStep_eq_ok_of_safe {price rate elapsed : UInt64}
+    (h : fundingDeltaSafe price rate elapsed) :
+    fundingDeltaStep price rate elapsed = .ok (fundingDeltaResult price rate elapsed) :=
+  fundingDeltaStep_eq_ok price rate elapsed h
+
+theorem fundingDeltaStep_eq_err_of_not_safe {price rate elapsed : UInt64}
+    (h : ¬ fundingDeltaSafe price rate elapsed) :
+    fundingDeltaStep price rate elapsed = .error .arithmeticOverflow :=
+  fundingDeltaStep_eq_err (fun hz => h (Or.inl hz)) (fun hd => h (Or.inr hd))
 
 def accrueElapsed (s : MarketState) (now : UInt64) : UInt64 :=
   if s.lastFundingMs < now then now - s.lastFundingMs else 0
@@ -116,13 +242,15 @@ def accrueDelta (s : MarketState) (price now : UInt64) : U128 :=
   fundingDeltaResult price (fundingRateResult s.longSize s.shortSize s.fundingBps) (accrueElapsed s now)
 
 def accrueStep (s : MarketState) (price now : UInt64) : Except Err MarketState :=
-  if s.shortSize < s.longSize then
-    if U128.addOverflow s.fundingLong (accrueDelta s price now) then .error .arithmeticOverflow
-    else .ok { s with fundingLong := U128.add s.fundingLong (accrueDelta s price now), lastFundingMs := now }
-  else if s.longSize < s.shortSize then
-    if U128.addOverflow s.fundingShort (accrueDelta s price now) then .error .arithmeticOverflow
-    else .ok { s with fundingShort := U128.add s.fundingShort (accrueDelta s price now), lastFundingMs := now }
-  else .ok { s with lastFundingMs := now }
+  if fundingDeltaSafe price (fundingRateResult s.longSize s.shortSize s.fundingBps) (accrueElapsed s now) then
+    if s.shortSize < s.longSize then
+      if U128.addOverflow s.fundingLong (accrueDelta s price now) then .error .arithmeticOverflow
+      else .ok { s with fundingLong := U128.add s.fundingLong (accrueDelta s price now), lastFundingMs := now }
+    else if s.longSize < s.shortSize then
+      if U128.addOverflow s.fundingShort (accrueDelta s price now) then .error .arithmeticOverflow
+      else .ok { s with fundingShort := U128.add s.fundingShort (accrueDelta s price now), lastFundingMs := now }
+    else .ok { s with lastFundingMs := now }
+  else .error .arithmeticOverflow
 
 /-- The state `accrue` leaves: nothing if no time passed, else the funding accumulator of the crowded side grows
 and `last_funding_ms` becomes `now` (an overflowing `u128` accumulator aborts as in the VM). -/
@@ -187,7 +315,10 @@ def settleCloseModelAfterSize (s : MarketState) (a : AccountState) (price : UInt
 
 def settleCloseModel (s : MarketState) (a : AccountState) (price : UInt64) :
     Except Err (MarketState × UInt64) :=
-  if a.size = 0 then .error (.moveAbort 13) else settleCloseModelAfterSize s a price
+  if a.size = 0 then .error (.moveAbort 13)
+  else if fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry then
+    settleCloseModelAfterSize s a price
+  else .error .arithmeticOverflow
 
 def settleCloseAcct (a : AccountState) : AccountState :=
   { a with size := 0, entryPrice := 0, collateral := 0, fundingEntry := 0 }

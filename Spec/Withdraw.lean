@@ -116,6 +116,8 @@ def withdrawModel (s : MarketState) (a : AccountState) (present : Bool)
     | .error e => .error e
     | .ok s1 =>
       if !present then .error (.moveAbort 5)
+      else if ¬ fundingOwedSafe a.size (withdrawAccNow s1 a) a.fundingEntry then
+        .error .arithmeticOverflow
       else if ¬ (withdrawOwed s1 a < a.collateral) then .error (.moveAbort 6)
       else if ¬ (amount ≤ withdrawFree s1 a) then .error (.moveAbort 6)
       else
@@ -266,6 +268,7 @@ theorem withdraw_ledger_abort_owed (m : M) (s : MarketState) (a : AccountState)
     (amount p : UInt64)
     (hpc : m.pc = 40) (hst : m.stack = []) (hloc : m.locals = wl40 amount p)
     (hmkt : m.mkt = s) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hsafe : fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry)
     (hnot : ¬ withdrawOwed s a < a.collateral) :
     ∃ k : Nat, k ≤ 43 ∧ reachesErr withdrawProgram k m (.moveAbort 6) := by
   unfold withdrawOwed withdrawAccNow at hnot
@@ -273,6 +276,9 @@ theorem withdraw_ledger_abort_owed (m : M) (s : MarketState) (a : AccountState)
   | true =>
     have hn : ¬ fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral := by
       simpa [ha] using hnot
+    have hFsafe : fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hF : decide (fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral) = false :=
       decide_eq_false_iff_not.mpr hn
     refine ⟨43, by omega, ?_⟩
@@ -280,11 +286,14 @@ theorem withdraw_ledger_abort_owed (m : M) (s : MarketState) (a : AccountState)
     simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
       MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hF, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hF, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
   | false =>
     have hn : ¬ fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral := by
       simpa [ha] using hnot
+    have hFsafe : fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hF : decide (fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral) = false :=
       decide_eq_false_iff_not.mpr hn
     refine ⟨42, by omega, ?_⟩
@@ -292,7 +301,7 @@ theorem withdraw_ledger_abort_owed (m : M) (s : MarketState) (a : AccountState)
     simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
       MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hF, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hF, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
 
 /-- Ledger check `amount ≤ free` aborting 6 on the `amount > free` path. -/
@@ -300,6 +309,7 @@ theorem withdraw_ledger_abort_amount (m : M) (s : MarketState) (a : AccountState
     (amount p : UInt64)
     (hpc : m.pc = 40) (hst : m.stack = []) (hloc : m.locals = wl40 amount p)
     (hmkt : m.mkt = s) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hsafe : fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry)
     (hgt : withdrawOwed s a < a.collateral)
     (hleF : ¬ amount ≤ withdrawFree s a) :
     ∃ k : Nat, k ≤ 54 ∧ reachesErr withdrawProgram k m (.moveAbort 6) := by
@@ -308,6 +318,9 @@ theorem withdraw_ledger_abort_amount (m : M) (s : MarketState) (a : AccountState
   | true =>
     have hg : fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral := by
       simpa [ha] using hgt
+    have hFsafe : fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hgd : decide (fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingLong a.fundingEntry) := by
@@ -329,12 +342,15 @@ theorem withdraw_ledger_abort_amount (m : M) (s : MarketState) (a : AccountState
     simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
       MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hg, hgd, hdlF, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hg, hgd, hdlF, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false,
       ite_eq_right hltn, ite_eq_right hcn, Nat.reduceAdd]
   | false =>
     have hg : fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral := by
       simpa [ha] using hgt
+    have hFsafe : fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hgd : decide (fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingShort a.fundingEntry) := by
@@ -356,7 +372,7 @@ theorem withdraw_ledger_abort_amount (m : M) (s : MarketState) (a : AccountState
     simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
       MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hg, hgd, hdlF, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hg, hgd, hdlF, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false,
       ite_eq_right hltn, ite_eq_right hcn, Nat.reduceAdd]
 
@@ -365,6 +381,7 @@ theorem withdraw_ledger_ok (m : M) (s : MarketState) (a : AccountState)
     (amount p : UInt64)
     (hpc : m.pc = 40) (hst : m.stack = []) (hloc : m.locals = wl40 amount p)
     (hmkt : m.mkt = s) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hsafe : fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry)
     (hgt : withdrawOwed s a < a.collateral)
     (hle : amount ≤ withdrawFree s a) :
     ∃ k : Nat, k ≤ 50 ∧ ∃ m' : M, runN withdrawProgram k m = some m' ∧
@@ -375,6 +392,9 @@ theorem withdraw_ledger_ok (m : M) (s : MarketState) (a : AccountState)
   | true =>
     have hg : fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral := by
       simpa [ha] using hgt
+    have hFsafe : fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hgd : decide (fundingOwedResult a.size s.fundingLong a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingLong a.fundingEntry) := by
@@ -398,12 +418,15 @@ theorem withdraw_ledger_ok (m : M) (s : MarketState) (a : AccountState)
     simp (config := { maxSteps := 8000000 }) only [runN, step, wl40, wl104, target,
       MarketState.read, AccountState.read, withdrawFree, withdrawOwed, withdrawAccNow,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hg, hgd, hdl, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hg, hgd, hdl, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false,
       ite_eq_right hltn, ite_eq_right hcn, Nat.reduceAdd]
   | false =>
     have hg : fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral := by
       simpa [ha] using hgt
+    have hFsafe : fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hFsafe
     have hgd : decide (fundingOwedResult a.size s.fundingShort a.fundingEntry < a.collateral) = true :=
       decide_eq_true hg
     have hltn : ¬ (a.collateral < fundingOwedResult a.size s.fundingShort a.fundingEntry) := by
@@ -427,9 +450,41 @@ theorem withdraw_ledger_ok (m : M) (s : MarketState) (a : AccountState)
     simp (config := { maxSteps := 8000000 }) only [runN, step, wl40, wl104, target,
       MarketState.read, AccountState.read, withdrawFree, withdrawOwed, withdrawAccNow,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, hg, hgd, hdl, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      ha, hg, hgd, hdl, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
       Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false,
       ite_eq_right hltn, ite_eq_right hcn, Nat.reduceAdd]
+
+/-- The overlarge `fundingOwed` product aborts the ledger at `callFundingOwed`:
+`withdrawProgram` reaches `.arithmeticOverflow` within 31 instructions of `pc = 40`. -/
+theorem withdraw_ledger_overflow (m : M) (s : MarketState) (a : AccountState)
+    (amount p : UInt64)
+    (hpc : m.pc = 40) (hst : m.stack = []) (hloc : m.locals = wl40 amount p)
+    (hmkt : m.mkt = s) (hacct : m.acct = a) (hpres : m.acctPresent = true)
+    (hnot : ¬ fundingOwedSafe a.size (withdrawAccNow s a) a.fundingEntry) :
+    ∃ k : Nat, k ≤ 31 ∧ reachesErr withdrawProgram k m .arithmeticOverflow := by
+  cases ha : a.isLong with
+  | true =>
+    have hnotL : ¬ fundingOwedSafe a.size s.fundingLong a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnotL
+    refine ⟨30, by omega, ?_⟩
+    rw [withdrawProgram_eq]
+    simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
+      MarketState.read, AccountState.read,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+  | false =>
+    have hnotS : ¬ fundingOwedSafe a.size s.fundingShort a.fundingEntry := by
+      simpa [withdrawAccNow, ha] using hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnotS
+    refine ⟨29, by omega, ?_⟩
+    rw [withdrawProgram_eq]
+    simp (config := { maxSteps := 6000000 }) only [reachesErr, runN, step, wl40,
+      MarketState.read, AccountState.read,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, hpc, hst, hloc, hmkt, hacct, hpres, decide_true, decide_false,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
 
 
 /-- `withdraw` instructions 104–134: `kept = free - amount`, the `size > 0` test and the
@@ -727,92 +782,101 @@ theorem withdraw_exec (s : MarketState) (a : AccountState) (present : Bool)
             have hmkt40 : m40.mkt = s1 := rfl
             have hacct40 : m40.acct = a := rfl
             have hpres40 : m40.acctPresent = true := rfl
-            by_cases hgt : withdrawOwed s1 a < a.collateral
-            · by_cases hle : amount ≤ withdrawFree s1 a
-              · -- ledger success
-                have hled := withdraw_ledger_ok m40 s1 a amount p
-                  hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hgt hle
-                rcases hled with ⟨kL, hkL, m104, hrunL, hpc104, hst104, hmkt104,
-                  hacct104, hpres104, hloc104⟩
-                have h40to104 : runN withdrawProgram (24 + kL) m0 = some m104 :=
-                  runN_add 24 kL m0 m40 m104 h24 hrunL
-                have hle104 := hle
-                cases hk : withdrawKeptCheck s1 a p (withdrawKept (withdrawFree s1 a) amount) with
-                | error e =>
-                  have hmod : withdrawModel s a true p ts ma now amount = .error e := by
-                    simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr, hacc,
-                      hgt, hle104, hk]
-                  rw [hmod]
-                  have hkr := withdraw_kept_run m104 s1 a amount (withdrawFree s1 a) p
-                    s1.fundingLong s1.fundingShort hpc104 hst104 hloc104 hmkt104 hacct104
-                    hpres104 hle104
-                  rw [hk] at hkr
-                  rcases hkr with ⟨kK, hkK, herrK⟩
-                  have herrTot := reachesErr_runN_add h40to104 herrK
-                  exact reachesErr_exec herrTot 200 (by omega)
-                | ok u =>
-                  cases u
-                  rcases (by
+            by_cases hsafe : fundingOwedSafe a.size (withdrawAccNow s1 a) a.fundingEntry
+            · by_cases hgt : withdrawOwed s1 a < a.collateral
+              · by_cases hle : amount ≤ withdrawFree s1 a
+                · -- ledger success
+                  have hled := withdraw_ledger_ok m40 s1 a amount p
+                    hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hsafe hgt hle
+                  rcases hled with ⟨kL, hkL, m104, hrunL, hpc104, hst104, hmkt104,
+                    hacct104, hpres104, hloc104⟩
+                  have h40to104 : runN withdrawProgram (24 + kL) m0 = some m104 :=
+                    runN_add 24 kL m0 m40 m104 h24 hrunL
+                  have hle104 := hle
+                  cases hk : withdrawKeptCheck s1 a p (withdrawKept (withdrawFree s1 a) amount) with
+                  | error e =>
+                    have hmod : withdrawModel s a true p ts ma now amount = .error e := by
+                      simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr, hacc, hsafe,
+                        hgt, hle104, hk]
+                    rw [hmod]
                     have hkr := withdraw_kept_run m104 s1 a amount (withdrawFree s1 a) p
                       s1.fundingLong s1.fundingShort hpc104 hst104 hloc104 hmkt104 hacct104
                       hpres104 hle104
                     rw [hk] at hkr
-                    exact hkr) with ⟨kK, hkK, m135, hrunK, hpc135, hst135, hmkt135,
-                      hacct135, hpres135, hloc135⟩
-                  have h104to135 : runN withdrawProgram (24 + kL + kK) m0 = some m135 := by
-                    have h1 : runN withdrawProgram (24 + kL + kK) m0 =
-                        runN withdrawProgram (24 + kL + kK) m0 := rfl
-                    rw [show 24 + kL + kK = (24 + kL) + kK by omega]
-                    exact runN_add (24 + kL) kK m0 m104 m135 h40to104 hrunK
-                  have hto135 : runN withdrawProgram (24 + kL + kK) m0 = some m135 := h104to135
-                  have hloc135' : m135.locals = wl135 amount (withdrawKept (withdrawFree s1 a) amount)
-                      s1.fundingLong s1.fundingShort
-                      (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p) := hloc135
-                  by_cases hv : amount ≤ s1.vault
-                  · have hpay := withdraw_pay_ok m135 s1 a amount
-                      (withdrawKept (withdrawFree s1 a) amount) s1.fundingLong s1.fundingShort
-                      (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p)
-                      hpc135 hst135 hloc135' hmkt135 hacct135 hpres135 hv
-                    rcases hpay with ⟨kP, hkP, mF, hrunP, hpcF, hstF, hmktF, hacctF, hpresF⟩
-                    have hmod : withdrawModel s a true p ts ma now amount =
-                        .ok ({ s1 with vault := s1.vault - amount }, { a with collateral := withdrawKept (withdrawFree s1 a) amount, fundingEntry := if a.isLong then s1.fundingLong else s1.fundingShort }) := by
-                      simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr,
-                        hacc, hgt, hle104, hk, hv]
-                    rw [hmod]
-                    have hfinal : runN withdrawProgram (24 + kL + kK + kP) m0 = some mF := by
-                      rw [show 24 + kL + kK + kP = (24 + kL + kK) + kP by omega]
-                      exact runN_add (24 + kL + kK) kP m0 m135 mF hto135 hrunP
-                    refine ⟨mF, ?_, hpcF, hstF, hmktF, hacctF, hpresF⟩
-                    exact withdraw_exec_ok_200 (24 + kL + kK + kP) m0 mF hfinal (by omega) hpcF
-                  · have hmod : withdrawModel s a true p ts ma now amount =
-                        .error (.moveAbort 0x2000b) := by
-                      simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr, hacc,
-                        hgt, hle104, hk, hv]
-                    rw [hmod]
-                    have hpf := withdraw_pay_fail m135 s1 a amount
-                      (withdrawKept (withdrawFree s1 a) amount) s1.fundingLong s1.fundingShort
-                      (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p)
-                      hpc135 hst135 hloc135' hmkt135 hacct135 hpres135 hv
-                    rcases hpf with ⟨kP, hkP, herrP⟩
-                    have herrTot := reachesErr_runN_add hto135 herrP
+                    rcases hkr with ⟨kK, hkK, herrK⟩
+                    have herrTot := reachesErr_runN_add h40to104 herrK
                     exact reachesErr_exec herrTot 200 (by omega)
-              · -- amount > free
+                  | ok u =>
+                    cases u
+                    rcases (by
+                      have hkr := withdraw_kept_run m104 s1 a amount (withdrawFree s1 a) p
+                        s1.fundingLong s1.fundingShort hpc104 hst104 hloc104 hmkt104 hacct104
+                        hpres104 hle104
+                      rw [hk] at hkr
+                      exact hkr) with ⟨kK, hkK, m135, hrunK, hpc135, hst135, hmkt135,
+                        hacct135, hpres135, hloc135⟩
+                    have h104to135 : runN withdrawProgram (24 + kL + kK) m0 = some m135 := by
+                      have h1 : runN withdrawProgram (24 + kL + kK) m0 =
+                          runN withdrawProgram (24 + kL + kK) m0 := rfl
+                      rw [show 24 + kL + kK = (24 + kL) + kK by omega]
+                      exact runN_add (24 + kL) kK m0 m104 m135 h40to104 hrunK
+                    have hto135 : runN withdrawProgram (24 + kL + kK) m0 = some m135 := h104to135
+                    have hloc135' : m135.locals = wl135 amount (withdrawKept (withdrawFree s1 a) amount)
+                        s1.fundingLong s1.fundingShort
+                        (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p) := hloc135
+                    by_cases hv : amount ≤ s1.vault
+                    · have hpay := withdraw_pay_ok m135 s1 a amount
+                        (withdrawKept (withdrawFree s1 a) amount) s1.fundingLong s1.fundingShort
+                        (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p)
+                        hpc135 hst135 hloc135' hmkt135 hacct135 hpres135 hv
+                      rcases hpay with ⟨kP, hkP, mF, hrunP, hpcF, hstF, hmktF, hacctF, hpresF⟩
+                      have hmod : withdrawModel s a true p ts ma now amount =
+                          .ok ({ s1 with vault := s1.vault - amount }, { a with collateral := withdrawKept (withdrawFree s1 a) amount, fundingEntry := if a.isLong then s1.fundingLong else s1.fundingShort }) := by
+                        simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr,
+                          hacc, hsafe, hgt, hle104, hk, hv]
+                      rw [hmod]
+                      have hfinal : runN withdrawProgram (24 + kL + kK + kP) m0 = some mF := by
+                        rw [show 24 + kL + kK + kP = (24 + kL + kK) + kP by omega]
+                        exact runN_add (24 + kL + kK) kP m0 m135 mF hto135 hrunP
+                      refine ⟨mF, ?_, hpcF, hstF, hmktF, hacctF, hpresF⟩
+                      exact withdraw_exec_ok_200 (24 + kL + kK + kP) m0 mF hfinal (by omega) hpcF
+                    · have hmod : withdrawModel s a true p ts ma now amount =
+                          .error (.moveAbort 0x2000b) := by
+                        simp [withdrawModel, withdrawPayEffect, hamt, hp0, hfr, hacc, hsafe,
+                          hgt, hle104, hk, hv]
+                      rw [hmod]
+                      have hpf := withdraw_pay_fail m135 s1 a amount
+                        (withdrawKept (withdrawFree s1 a) amount) s1.fundingLong s1.fundingShort
+                        (if decide ((0 : UInt64) < a.size) then .uninit else .u64 p)
+                        hpc135 hst135 hloc135' hmkt135 hacct135 hpres135 hv
+                      rcases hpf with ⟨kP, hkP, herrP⟩
+                      have herrTot := reachesErr_runN_add hto135 herrP
+                      exact reachesErr_exec herrTot 200 (by omega)
+                · -- amount > free
+                  have hmod : withdrawModel s a true p ts ma now amount = .error (.moveAbort 6) := by
+                    simp [withdrawModel, hamt, hp0, hfr, hacc, hsafe, hgt, hle]
+                  rw [hmod]
+                  have hlab := withdraw_ledger_abort_amount m40 s1 a amount p
+                    hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hsafe hgt hle
+                  rcases hlab with ⟨kL, hkL, herrL⟩
+                  have herrTot := reachesErr_runN_add h24 herrL
+                  exact reachesErr_exec herrTot 200 (by omega)
+              · -- owed >= collateral
                 have hmod : withdrawModel s a true p ts ma now amount = .error (.moveAbort 6) := by
-                  simp [withdrawModel, hamt, hp0, hfr, hacc, hgt, hle]
+                  simp [withdrawModel, hamt, hp0, hfr, hacc, hsafe, hgt]
                 rw [hmod]
-                have hlab := withdraw_ledger_abort_amount m40 s1 a amount p
-                  hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hgt hle
+                have hlab := withdraw_ledger_abort_owed m40 s1 a amount p
+                  hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hsafe hgt
                 rcases hlab with ⟨kL, hkL, herrL⟩
                 have herrTot := reachesErr_runN_add h24 herrL
                 exact reachesErr_exec herrTot 200 (by omega)
-            · -- owed >= collateral
-              have hmod : withdrawModel s a true p ts ma now amount = .error (.moveAbort 6) := by
-                simp [withdrawModel, hamt, hp0, hfr, hacc, hgt]
+            · have hmod : withdrawModel s a true p ts ma now amount = .error .arithmeticOverflow := by
+                simp [withdrawModel, hamt, hp0, hfr, hacc, hsafe]
               rw [hmod]
-              have hlab := withdraw_ledger_abort_owed m40 s1 a amount p
-                hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hgt
-              rcases hlab with ⟨kL, hkL, herrL⟩
-              have herrTot := reachesErr_runN_add h24 herrL
+              have hov := withdraw_ledger_overflow m40 s1 a amount p
+                hpc40 hst40 hloc40 hmkt40 hacct40 hpres40 hsafe
+              rcases hov with ⟨kO, hkO, herrO⟩
+              have herrTot := reachesErr_runN_add h24 herrO
               exact reachesErr_exec herrTot 200 (by omega)
       · -- stale price
         have hmod : withdrawModel s a present p ts ma now amount = .error (.moveAbort 2) := by

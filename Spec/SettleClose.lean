@@ -493,21 +493,27 @@ theorem guard_ok (s : MarketState) (a : AccountState) (price : UInt64) (hpos : 0
 set_option linter.unusedSimpArgs false in
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 4000 in
-theorem calc_ok (s : MarketState) (a : AccountState) (price : UInt64) :
+theorem calc_ok (s : MarketState) (a : AccountState) (price : UInt64)
+    (hsafe : fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry) :
     runN settleCloseProgram (if a.isLong then 44 else 43) (scAfterGuard s a price)
       = some (scAfterCalc s a price) := by
+  unfold settleAccNow at hsafe
   cases ha : a.isLong
-  · rw [settleCloseProgram]
+  · simp only [ha, Bool.false_eq_true, ite_false] at hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafe
+    rw [settleCloseProgram]
     simp (config := { maxSteps := 8000000 }) only [runN, step, scAfterGuard, scAfterCalc, scGuardLocals, scState,
       scCalcLocals, scGain, scLoss, scOwed, settleAccNow, MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
       Bool.not_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true, if_not_eq_true_of_false]
-  · rw [settleCloseProgram]
+  · simp only [ha, ite_true] at hsafe
+    have hstep := fundingOwedStep_eq_ok_of_safe hsafe
+    rw [settleCloseProgram]
     simp (config := { maxSteps := 8000000 }) only [runN, step, scAfterGuard, scAfterCalc, scGuardLocals, scState,
       scCalcLocals, scGain, scLoss, scOwed, settleAccNow, MarketState.read, AccountState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      ha, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
       Bool.not_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true, if_not_eq_true_of_false]
 
 set_option linter.unusedSimpArgs false in
@@ -787,6 +793,32 @@ theorem reachesErr_runN_add {c : List Ins} {k1 k2 : Nat} {m m1 : M} {e : Err}
     simp only [hrun] at h2
     have hadd := runN_add k1 k2 m m1 m' h1 hrun
     simp only [hadd, h2]
+
+set_option linter.unusedSimpArgs false in
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 4000 in
+theorem calc_overflow (s : MarketState) (a : AccountState) (price : UInt64)
+    (hnot : ¬ fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry) :
+    reachesErr settleCloseProgram (if a.isLong then 18 else 17) (scAfterGuard s a price)
+      .arithmeticOverflow := by
+  unfold settleAccNow at hnot
+  cases ha : a.isLong
+  · simp only [ha, Bool.false_eq_true, ite_false] at hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+    rw [settleCloseProgram]
+    simp (config := { maxSteps := 8000000 }) only [reachesErr, runN, step, scAfterGuard, scGuardLocals, scState,
+      scGain, scLoss, scOwed, settleAccNow, MarketState.read, AccountState.read,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      Bool.not_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true, if_not_eq_true_of_false]
+  · simp only [ha, ite_true] at hnot
+    have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+    rw [settleCloseProgram]
+    simp (config := { maxSteps := 8000000 }) only [reachesErr, runN, step, scAfterGuard, scGuardLocals, scState,
+      scGain, scLoss, scOwed, settleAccNow, MarketState.read, AccountState.read,
+      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+      ha, hstep, decide_true, decide_false, ite_true, ite_false, Bool.false_eq_true, Bool.not_true,
+      Bool.not_false, Nat.reduceAdd, ite_not_true, ite_not_false, if_not_eq_true_of_true, if_not_eq_true_of_false]
 
 theorem scp_245 : settleCloseProgram[245]? = some .ret := by decide
 
@@ -1564,20 +1596,32 @@ theorem settleClose_exec (s : MarketState) (a : AccountState) (price : UInt64) :
     rw [hmod]; simp only [ExecOutcome]
     exact reachesErr_exec (guard_abort13_ok s a price hsz0) 246 (by omega)
   · have hguard := guard_ok s a price (u64_pos_of_ne_zero hsz0)
-    have hcalc := calc_ok s a price
-    have hprefix : ∃ k : Nat, k ≤ 63 ∧
-        runN settleCloseProgram k (scEntry s a true price) = some (scAfterCalc s a price) := by
-      refine ⟨19 + (if a.isLong then 44 else 43), ?_, ?_⟩
-      · cases a.isLong <;> simp <;> omega
-      · exact runN_add 19 (if a.isLong then 44 else 43) (scEntry s a true price)
-          (scAfterGuard s a price) (scAfterCalc s a price) hguard hcalc
-    rcases hprefix with ⟨kpre, hkpre, hrunpre⟩
-    have hafter := afterCalc_run s a price
-    have hl := lift_prefix a (settleCloseModelAfterSize s a price) kpre 165 228
-      (scEntry s a true price) (scAfterCalc s a price) (by omega) hrunpre hafter
-    have hmod : settleCloseModel s a price = settleCloseModelAfterSize s a price := by
-      simp [settleCloseModel, hsz0]
-    rw [hmod]
-    exact runN_bound_to_exec a (settleCloseModelAfterSize s a price) 228 (scEntry s a true price) (by omega) hl
+    by_cases hsafe : fundingOwedSafe a.size (settleAccNow s a) a.fundingEntry
+    · have hcalc := calc_ok s a price hsafe
+      have hprefix : ∃ k : Nat, k ≤ 63 ∧
+          runN settleCloseProgram k (scEntry s a true price) = some (scAfterCalc s a price) := by
+        refine ⟨19 + (if a.isLong then 44 else 43), ?_, ?_⟩
+        · cases a.isLong <;> simp <;> omega
+        · exact runN_add 19 (if a.isLong then 44 else 43) (scEntry s a true price)
+            (scAfterGuard s a price) (scAfterCalc s a price) hguard hcalc
+      rcases hprefix with ⟨kpre, hkpre, hrunpre⟩
+      have hafter := afterCalc_run s a price
+      have hl := lift_prefix a (settleCloseModelAfterSize s a price) kpre 165 228
+        (scEntry s a true price) (scAfterCalc s a price) (by omega) hrunpre hafter
+      have hmod : settleCloseModel s a price = settleCloseModelAfterSize s a price := by
+        simp [settleCloseModel, hsz0, hsafe]
+      rw [hmod]
+      exact runN_bound_to_exec a (settleCloseModelAfterSize s a price) 228 (scEntry s a true price) (by omega) hl
+    · have hmod : settleCloseModel s a price = .error .arithmeticOverflow := by
+        simp [settleCloseModel, hsz0, hsafe]
+      rw [hmod]; simp only [ExecOutcome]
+      have hover := calc_overflow s a price hsafe
+      have herr : reachesErr settleCloseProgram (19 + (if a.isLong then 18 else 17))
+          (scEntry s a true price) .arithmeticOverflow :=
+        reachesErr_runN_add (k1 := 19) (k2 := if a.isLong then 18 else 17)
+          (m := scEntry s a true price) (m1 := scAfterGuard s a price) hguard hover
+      have hk : (19 + (if a.isLong then 18 else 17)) + 1 ≤ 246 := by
+        cases a.isLong <;> simp <;> omega
+      exact reachesErr_exec herr 246 hk
 
 end Spec

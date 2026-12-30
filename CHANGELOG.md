@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.46.0
+
+* Closed the FrameSide/CallSide gap completely (overflow-aware summary arms):
+  * `Spec/U128.lean` / `Spec/PerpsDefs.lean`: `mulU128`, `fundingOwedStep`/`fundingDeltaStep` with
+    `fundingOwedSafe`/`fundingDeltaSafe` and ok/err lemmas.
+  * `Spec/MoveVM.lean`: `.callFundingOwed` and `.callFundingDelta` arms now execute the exact bytecode
+    `u128` Mul overflow checks and abort `.arithmeticOverflow` when they do not fit.
+  * `Spec/Perps.lean`: overflow execution lemmas `fundingOwed_exec_overflow` / `fundingDelta_exec_overflow`
+    and updated `accrueModel`/`accrue_exec`; all legacy tramo proofs adapted.
+  * Entry models/proofs updated honestly with the `fundingOwedSafe`/overflow branch:
+    `Spec.Open.lean` (`opAfterFlip`, `open_owed_*`), `Spec.Liquidate.lean` (`liqAfterAcc`, `liq_calc_overflow`),
+    `Spec.SettleClose.lean` (`calc_ok`, `calc_overflow`), `Spec.Withdraw.lean` (`withdrawModel`,
+    `withdraw_ledger_*`), `Spec.MarketRuntime.lean` (side-condition fields removed).
+  * Frames: `Spec/FrameMath.lean`, `CallFrames.lean`, `FrameGeneral.lean`, `FrameAccrueTerm.lean`,
+    `FrameSide.lean`, `FrameExec.lean` now have unconditional frame equivalences;
+    `callSide_universal : CallSide code m` for all code/m, and
+    `frameExec_simulates (code m fuel)` has **no** `CallSide`/`SafeCall` hypothesis.
+* `lake build` = 88 jobs, 0 errors, 0 warnings; `lake exe lskTool test` 20/20 + market.mv PASS (39 bodies,
+  withdraw 172/172). Axioms: `frameExec_simulates`, `callSide_universal`, `open_exec`, `liquidate_exec`,
+  `withdraw_exec` → `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.45.0
 
 * `Spec/FrameSide.lean` (new, in `defaultTargets`): analysis and maximal discharge of `CallSide`.

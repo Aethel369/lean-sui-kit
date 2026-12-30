@@ -149,9 +149,6 @@ theorem frameFor_callFundingRate (long short fb : UInt64) (m : M) (t : List Oper
 
 set_option linter.unusedSimpArgs false in
 theorem frameFor_callFundingOwed (size : UInt64) (acc entry : U128)
-    (hov : U128.ofU64 size ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 size) (U128.sub acc entry)) (U128.ofU64 size) =
-        U128.sub acc entry)
     (m : M) (t : List Operand) (hpc : m.pc = 0)
     (hstk : m.stack = .u128 entry :: .u128 acc :: .u64 size :: t) :
     (match frameFor .callFundingOwed m with
@@ -159,7 +156,7 @@ theorem frameFor_callFundingOwed (size : UInt64) (acc entry : U128)
          | .ok m' => step [Ins.callFundingOwed] m = .yield m'
          | .err e => step [Ins.callFundingOwed] m = .err e)
      | none => False) := by
-  have hf := frame_callFundingOwed size acc entry hov
+  have hf := frame_callFundingOwed size acc entry
   cases hres : exec fundingOwedProgram 40 (owedInit size acc entry) with
   | ok r =>
     rw [hres] at hf
@@ -168,15 +165,12 @@ theorem frameFor_callFundingOwed (size : UInt64) (acc entry : U128)
     simp only [frameFor, hstk, CallFrame.run, hres, hs, hst, hpc, List.cons_append, List.append_nil]
   | err e =>
     rw [hres] at hf
-    exact hf.elim
+    obtain ⟨he, _, _, hstep⟩ := hf
+    have hs := hstep m t hpc hstk
+    simp only [frameFor, hstk, CallFrame.run, hres, hs, hpc]
 
 set_option linter.unusedSimpArgs false in
 theorem frameFor_callFundingDelta (price rate elapsed : UInt64)
-    (h1 : U128.ofU64 price ≠ 0 →
-      U128.div (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 price) = U128.ofU64 rate)
-    (h2 : U128.mul (U128.ofU64 price) (U128.ofU64 rate) ≠ 0 →
-      U128.div (U128.mul (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) (U128.ofU64 elapsed))
-        (U128.mul (U128.ofU64 price) (U128.ofU64 rate)) = U128.ofU64 elapsed)
     (m : M) (t : List Operand) (hpc : m.pc = 0)
     (hstk : m.stack = .u64 elapsed :: .u64 rate :: .u64 price :: t) :
     (match frameFor .callFundingDelta m with
@@ -184,10 +178,19 @@ theorem frameFor_callFundingDelta (price rate elapsed : UInt64)
          | .ok m' => step [Ins.callFundingDelta] m = .yield m'
          | .err e => step [Ins.callFundingDelta] m = .err e)
      | none => False) := by
-  have hf := frame_callFundingDelta price rate elapsed h1 h2
-  obtain ⟨hok, hstep⟩ := hf
-  have hs := hstep m t hpc hstk
-  simp only [frameFor, hstk, CallFrame.run, hok, hs, hpc, List.cons_append, List.append_nil]
+  have hf := frame_callFundingDelta price rate elapsed
+  cases hres : exec fundingDeltaProgram 13 (callArgs [price, rate, elapsed]) with
+  | ok r =>
+    rw [hres] at hf
+    obtain ⟨hr, hstep⟩ := hf
+    have hs := hstep m t hpc hstk
+    subst hr
+    simp only [frameFor, hstk, CallFrame.run, hres, hs, hpc, List.cons_append, List.append_nil]
+  | err e =>
+    rw [hres] at hf
+    obtain ⟨he, _, _, hstep⟩ := hf
+    have hs := hstep m t hpc hstk
+    simp only [frameFor, hstk, CallFrame.run, hres, hs, hpc]
 
 set_option linter.unusedSimpArgs false in
 theorem frameFor_callNotional (size price : UInt64)

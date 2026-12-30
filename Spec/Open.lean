@@ -506,9 +506,11 @@ def opNewSize (s1 : MarketState) (a : AccountState) (size : UInt64) (isLong : Bo
 def opAfterFlip (s1 : MarketState) (a : AccountState) (size : UInt64) (price : UInt64)
     (isLong : Bool) : Except Err (MarketState × AccountState) :=
   let owed := opOwed s1 a
-  if owed < a.collateral then
-    opNewSize s1 a size isLong price (a.collateral - owed) s1.fundingLong s1.fundingShort
-  else .error (.moveAbort 6)
+  if fundingOwedSafe a.size (opAccNow s1 a) a.fundingEntry then
+    if owed < a.collateral then
+      opNewSize s1 a size isLong price (a.collateral - owed) s1.fundingLong s1.fundingShort
+    else .error (.moveAbort 6)
+  else .error .arithmeticOverflow
 
 def opFinalAcct (a : AccountState) (new_size entry margin : UInt64) (isLong : Bool)
     (entryAcc : U128) : AccountState :=
@@ -727,14 +729,16 @@ theorem open_owed_ok_long (m : M) (a : AccountState) (s1 : MarketState) (size : 
     (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
     (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
     (hpres : m.acctPresent = true) (ha : a.isLong = true)
+    (hsafe : fundingOwedSafe a.size s1.fundingLong a.fundingEntry)
     (hlt : fundingOwedResult a.size s1.fundingLong a.fundingEntry < a.collateral) :
     runN openProgram 33 m =
       some { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort (fundingOwedResult a.size s1.fundingLong a.fundingEntry) } := by
   have hltT : decide (fundingOwedResult a.size s1.fundingLong a.fundingEntry < a.collateral) = true :=
     decide_eq_true hlt
+  have hstep := fundingOwedStep_eq_ok_of_safe hsafe
   simp (config := { maxSteps := 1000000 }) only [runN, openProgram, step, MarketState.read,
     AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
-    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltT, loc99, loc138, olc2,
+    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltT, hstep, loc99, loc138, olc2,
     decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_true,
     ite_false, Nat.reduceAdd]
 
@@ -743,14 +747,16 @@ theorem open_owed_ok_short (m : M) (a : AccountState) (s1 : MarketState) (size :
     (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
     (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
     (hpres : m.acctPresent = true) (ha : a.isLong = false)
+    (hsafe : fundingOwedSafe a.size s1.fundingShort a.fundingEntry)
     (hlt : fundingOwedResult a.size s1.fundingShort a.fundingEntry < a.collateral) :
     runN openProgram 32 m =
       some { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort (fundingOwedResult a.size s1.fundingShort a.fundingEntry) } := by
   have hltT : decide (fundingOwedResult a.size s1.fundingShort a.fundingEntry < a.collateral) = true :=
     decide_eq_true hlt
+  have hstep := fundingOwedStep_eq_ok_of_safe hsafe
   simp (config := { maxSteps := 1000000 }) only [runN, openProgram, step, MarketState.read,
     AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero,
-    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltT, loc99, loc138, olc2,
+    List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltT, hstep, loc99, loc138, olc2,
     decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true, ite_true,
     ite_false, Nat.reduceAdd]
 
@@ -759,30 +765,62 @@ theorem open_owed_abort6_long (m : M) (a : AccountState) (s1 : MarketState) (siz
     (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
     (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
     (hpres : m.acctPresent = true) (ha : a.isLong = true)
+    (hsafe : fundingOwedSafe a.size s1.fundingLong a.fundingEntry)
     (hge : ¬ fundingOwedResult a.size s1.fundingLong a.fundingEntry < a.collateral) :
     reachesErr openProgram 35 m (.moveAbort 6) := by
   have hltF : decide (fundingOwedResult a.size s1.fundingLong a.fundingEntry < a.collateral) = false :=
     decide_eq_false_iff_not.mpr hge
+  have hstep := fundingOwedStep_eq_ok_of_safe hsafe
   simp (config := { maxSteps := 1000000 }) only [reachesErr, runN, openProgram, step,
     MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
-    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltF, loc99,
-    loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true,
-    ite_true, ite_false, Nat.reduceAdd]
+    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltF, hstep,
+    loc99, loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
 
 set_option linter.unusedSimpArgs false in
 theorem open_owed_abort6_short (m : M) (a : AccountState) (s1 : MarketState) (size : UInt64)
     (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
     (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
     (hpres : m.acctPresent = true) (ha : a.isLong = false)
+    (hsafe : fundingOwedSafe a.size s1.fundingShort a.fundingEntry)
     (hge : ¬ fundingOwedResult a.size s1.fundingShort a.fundingEntry < a.collateral) :
     reachesErr openProgram 34 m (.moveAbort 6) := by
   have hltF : decide (fundingOwedResult a.size s1.fundingShort a.fundingEntry < a.collateral) = false :=
     decide_eq_false_iff_not.mpr hge
+  have hstep := fundingOwedStep_eq_ok_of_safe hsafe
   simp (config := { maxSteps := 1000000 }) only [reachesErr, runN, openProgram, step,
     MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
-    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltF, loc99,
-    loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true, Bool.false_eq_true,
-    ite_true, ite_false, Nat.reduceAdd]
+    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hltF, hstep,
+    loc99, loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem open_owed_overflow_long (m : M) (a : AccountState) (s1 : MarketState) (size : UInt64)
+    (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
+    (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
+    (hpres : m.acctPresent = true) (ha : a.isLong = true)
+    (hnot : ¬ fundingOwedSafe a.size s1.fundingLong a.fundingEntry) :
+    reachesErr openProgram 24 m .arithmeticOverflow := by
+  have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+  simp (config := { maxSteps := 1000000 }) only [reachesErr, runN, openProgram, step,
+    MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hstep,
+    loc99, loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
+
+set_option linter.unusedSimpArgs false in
+theorem open_owed_overflow_short (m : M) (a : AccountState) (s1 : MarketState) (size : UInt64)
+    (isLong : Bool) (p : UInt64) (hpc : m.pc = 99) (hst : m.stack = [])
+    (hloc : m.locals = loc99 size isLong p) (hmkt : m.mkt = s1) (hacct : m.acct = a)
+    (hpres : m.acctPresent = true) (ha : a.isLong = false)
+    (hnot : ¬ fundingOwedSafe a.size s1.fundingShort a.fundingEntry) :
+    reachesErr openProgram 23 m .arithmeticOverflow := by
+  have hstep := fundingOwedStep_eq_err_of_not_safe hnot
+  simp (config := { maxSteps := 1000000 }) only [reachesErr, runN, openProgram, step,
+    MarketState.read, AccountState.read, List.getElem?_cons_zero, List.getElem?_cons_succ,
+    List.set_cons_zero, List.set_cons_succ, hpc, hst, hloc, hmkt, hacct, hpres, ha, hstep,
+    loc99, loc138, olc2, decide_true, decide_false, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ite_true, ite_false, Nat.reduceAdd]
 
 
 /-! ## `margin_before`, `new_size`, and the second `max_size` guard -/
@@ -1643,59 +1681,71 @@ theorem open_after_flip_run (m : M) (a : AccountState) (s1 : MarketState) (size 
     OpenRun 181 m (opAfterFlip s1 a size p isLong) := by
   cases ha : a.isLong with
   | true =>
-    simp only [opAfterFlip, opOwed, opAccNow, ha, eq_self_iff_true, ite_true]
-    let owed : UInt64 := fundingOwedResult a.size s1.fundingLong a.fundingEntry
-    by_cases hlt : owed < a.collateral
-    · rw [ite_eq_left hlt]
-      let m1 : M := { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort owed }
-      have hstep : runN openProgram 33 m = some m1 := by
-        have h := open_owed_ok_long m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha (by simpa [owed] using hlt)
-        simpa [m1, owed] using h
-      let m2 : M := { m1 with pc := 144, locals := loc144 size isLong p s1.fundingLong s1.fundingShort (a.collateral - owed) }
-      have hstep2 : runN openProgram 6 m1 = some m2 := by
-        have h := open_margin_ok m1 a s1 size isLong p owed
-          rfl (by simpa [m1] using hst) rfl (by simpa [m1] using hmkt) (by simpa [m1] using hacct)
-          (by simpa [m1] using hpres) hlt
-        simpa [m2] using h
-      have hnew := open_newsize_run m2 a s1 size isLong (a.collateral - owed) p
-        rfl (by simpa [m2, m1] using hst) rfl (by simpa [m2, m1] using hmkt)
-        (by simpa [m2, m1] using hacct) (by simpa [m2, m1] using hpres) hsz
-      have hlift1 := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        6 140 146 m1 m2 (by omega) hstep2 hnew
-      have htotal := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        33 146 179 m m1 (by omega) hstep hlift1
-      exact open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        0 179 181 m m (by omega) (by simp [runN]) htotal
-    · rw [ite_eq_right hlt]
+    by_cases hsafe : fundingOwedSafe a.size s1.fundingLong a.fundingEntry
+    · simp only [opAfterFlip, opOwed, opAccNow, ha, eq_self_iff_true, ite_true]
+      rw [ite_eq_left hsafe]
+      let owed : UInt64 := fundingOwedResult a.size s1.fundingLong a.fundingEntry
+      by_cases hlt : owed < a.collateral
+      · rw [ite_eq_left hlt]
+        let m1 : M := { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort owed }
+        have hstep : runN openProgram 33 m = some m1 := by
+          have h := open_owed_ok_long m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe (by simpa [owed] using hlt)
+          simpa [m1, owed] using h
+        let m2 : M := { m1 with pc := 144, locals := loc144 size isLong p s1.fundingLong s1.fundingShort (a.collateral - owed) }
+        have hstep2 : runN openProgram 6 m1 = some m2 := by
+          have h := open_margin_ok m1 a s1 size isLong p owed
+            rfl (by simpa [m1] using hst) rfl (by simpa [m1] using hmkt) (by simpa [m1] using hacct)
+            (by simpa [m1] using hpres) hlt
+          simpa [m2] using h
+        have hnew := open_newsize_run m2 a s1 size isLong (a.collateral - owed) p
+          rfl (by simpa [m2, m1] using hst) rfl (by simpa [m2, m1] using hmkt)
+          (by simpa [m2, m1] using hacct) (by simpa [m2, m1] using hpres) hsz
+        have hlift1 := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          6 140 146 m1 m2 (by omega) hstep2 hnew
+        have htotal := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          33 146 179 m m1 (by omega) hstep hlift1
+        exact open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          0 179 181 m m (by omega) (by simp [runN]) htotal
+      · rw [ite_eq_right hlt]
+        simp only [OpenRun]
+        exact ⟨35, by omega, open_owed_abort6_long m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe hlt⟩
+    · simp only [opAfterFlip, opOwed, opAccNow, ha, eq_self_iff_true, ite_true]
+      rw [ite_eq_right hsafe]
       simp only [OpenRun]
-      exact ⟨35, by omega, open_owed_abort6_long m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hlt⟩
+      exact ⟨24, by omega, open_owed_overflow_long m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe⟩
   | false =>
-    simp only [opAfterFlip, opOwed, opAccNow, ha, Bool.false_eq_true, ite_false]
-    let owed : UInt64 := fundingOwedResult a.size s1.fundingShort a.fundingEntry
-    by_cases hlt : owed < a.collateral
-    · rw [ite_eq_left hlt]
-      let m1 : M := { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort owed }
-      have hstep : runN openProgram 32 m = some m1 := by
-        have h := open_owed_ok_short m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha (by simpa [owed] using hlt)
-        simpa [m1, owed] using h
-      let m2 : M := { m1 with pc := 144, locals := loc144 size isLong p s1.fundingLong s1.fundingShort (a.collateral - owed) }
-      have hstep2 : runN openProgram 6 m1 = some m2 := by
-        have h := open_margin_ok m1 a s1 size isLong p owed
-          rfl (by simpa [m1] using hst) rfl (by simpa [m1] using hmkt) (by simpa [m1] using hacct)
-          (by simpa [m1] using hpres) hlt
-        simpa [m2] using h
-      have hnew := open_newsize_run m2 a s1 size isLong (a.collateral - owed) p
-        rfl (by simpa [m2, m1] using hst) rfl (by simpa [m2, m1] using hmkt)
-        (by simpa [m2, m1] using hacct) (by simpa [m2, m1] using hpres) hsz
-      have hlift1 := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        6 140 146 m1 m2 (by omega) hstep2 hnew
-      have htotal := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        32 146 178 m m1 (by omega) hstep hlift1
-      exact open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
-        0 178 181 m m (by omega) (by simp [runN]) htotal
-    · rw [ite_eq_right hlt]
+    by_cases hsafe : fundingOwedSafe a.size s1.fundingShort a.fundingEntry
+    · simp only [opAfterFlip, opOwed, opAccNow, ha, Bool.false_eq_true, ite_false]
+      rw [ite_eq_left hsafe]
+      let owed : UInt64 := fundingOwedResult a.size s1.fundingShort a.fundingEntry
+      by_cases hlt : owed < a.collateral
+      · rw [ite_eq_left hlt]
+        let m1 : M := { m with pc := 138, locals := loc138 size isLong p s1.fundingLong s1.fundingShort owed }
+        have hstep : runN openProgram 32 m = some m1 := by
+          have h := open_owed_ok_short m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe (by simpa [owed] using hlt)
+          simpa [m1, owed] using h
+        let m2 : M := { m1 with pc := 144, locals := loc144 size isLong p s1.fundingLong s1.fundingShort (a.collateral - owed) }
+        have hstep2 : runN openProgram 6 m1 = some m2 := by
+          have h := open_margin_ok m1 a s1 size isLong p owed
+            rfl (by simpa [m1] using hst) rfl (by simpa [m1] using hmkt) (by simpa [m1] using hacct)
+            (by simpa [m1] using hpres) hlt
+          simpa [m2] using h
+        have hnew := open_newsize_run m2 a s1 size isLong (a.collateral - owed) p
+          rfl (by simpa [m2, m1] using hst) rfl (by simpa [m2, m1] using hmkt)
+          (by simpa [m2, m1] using hacct) (by simpa [m2, m1] using hpres) hsz
+        have hlift1 := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          6 140 146 m1 m2 (by omega) hstep2 hnew
+        have htotal := open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          32 146 178 m m1 (by omega) hstep hlift1
+        exact open_lift (opNewSize s1 a size isLong p (a.collateral - owed) s1.fundingLong s1.fundingShort)
+          0 178 181 m m (by omega) (by simp [runN]) htotal
+      · rw [ite_eq_right hlt]
+        simp only [OpenRun]
+        exact ⟨34, by omega, open_owed_abort6_short m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe hlt⟩
+    · simp only [opAfterFlip, opOwed, opAccNow, ha, Bool.false_eq_true, ite_false]
+      rw [ite_eq_right hsafe]
       simp only [OpenRun]
-      exact ⟨34, by omega, open_owed_abort6_short m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hlt⟩
+      exact ⟨23, by omega, open_owed_overflow_short m a s1 size isLong p hpc hst hloc hmkt hacct hpres ha hsafe⟩
 
 
 set_option linter.unusedSimpArgs false in
