@@ -9,6 +9,7 @@ import Spec.Perps
 import Spec.Small
 import Spec.CallFrames
 import Spec.Framework
+import Spec.Withdraw
 
 /-!
 # Layer 6: module-level composition for `perps::market`
@@ -18,11 +19,11 @@ not add assumptions or re-prove any bytecode instruction: each field of
 `Spec.MarketModuleRefines` is filled by the already-proved end-to-end
 `*_exec` theorem of its module.
 
-`withdraw` is refined by six proved tramos in `Spec.Perps` (there is no single
-`withdraw_exec` theorem).  For that reason `MarketModuleRefines` records its
-tramo theorem names in `withdraw_tramos`, and `withdrawProgram` is the
-172-instruction literal reconstructed from those tramo prefixes/suffixes for
-the module inventory.  No end-to-end `withdraw_exec` is claimed.
+`withdraw` is refined end-to-end by `withdraw_exec` over the 172-instruction
+`withdrawProgram` literal (`Spec/Withdraw.lean`, built from the six proved
+tramo literals in `Spec/Perps.lean`); `withdraw_tramo_theorems` is kept only as
+provenance for those slices.  `close_exec` uses the honest `closeModel` and
+`liquidate_exec` is unconditional.
 
 `MarketModule.framework_covered` and `MarketModule.call_frames_covered` list
 the layer-4/layer-5 theorem names this module depends on for provenance.
@@ -93,17 +94,6 @@ def MarketEntry.name : MarketEntry → String
   | .share_view k => s!"share_view[{k}]"
   | .has_account => "has_account"
   | .account_of => "account_of"
-
-/-- Full `withdraw` literal (172 instructions), reconstructed from the six proved tramo literals.
-The tramo files use `.ret` padding outside the tramo range; this drops the padding and keeps the
-actual instructions at indices 0–171. -/
-def withdrawProgram : List Ins :=
-  withdrawGuardProgram.take 15 ++
-  (withdrawGateProgram.drop 15).take 25 ++
-  (withdrawLedgerProgram.drop 40).take 58 ++
-  (withdrawAbort6Program.drop 98).take 6 ++
-  (withdrawKeptProgram.drop 104).take 31 ++
-  withdrawPayProgram.drop 135
 
 /-- The actual bytecode literal refined for each entry point/helper/view. -/
 def MarketEntry.program : MarketEntry → List Ins
@@ -186,10 +176,8 @@ structure MarketModuleRefines where
       (p ts ma now size : UInt64) (isLong : Bool),
     OpenExec (openInit s a present p ts ma now size isLong)
       (openModel s a present p ts ma now size isLong)
-  close_exec : ∀ (s s' : MarketState) (a : AccountState) (p ts ma now : UInt64)
-      (_hp : p ≠ 0) (_hts : ts ≤ now) (_hage : now - ts ≤ ma)
-      (_hacc : accrueModel s p now = .ok s'),
-    match settleCloseModel s' a p with
+  close_exec : ∀ (s : MarketState) (a : AccountState) (p ts ma now : UInt64),
+    match closeModel s a p ts ma now with
     | .ok (mkt', pay) =>
         match exec closeProgram 30 (closeInit s a p ts ma now) with
         | .ok m => m.pc = 16 ∧ m.stack = [.coin pay] ∧ m.mkt = mkt' ∧
@@ -201,14 +189,7 @@ structure MarketModuleRefines where
   settleClose_exec : ∀ (s : MarketState) (a : AccountState) (price : UInt64),
     ExecOutcome a (scEntry s a true price) (settleCloseModel s a price)
   liquidate_exec : ∀ (s : MarketState) (a : AccountState) (present : Bool)
-      (p ts ma now : UInt64)
-      (_hmulMMR : ∀ s1, accrueModel s p now = .ok s1 →
-        notionalResult a.size p = 0 ∨
-          U128.div (U128.mul (notionalResult a.size p) (U128.ofU64 s1.mmrBps))
-            (notionalResult a.size p) = U128.ofU64 s1.mmrBps)
-      (_hmul100 : notionalResult a.size p = 0 ∨
-        U128.div (U128.mul (notionalResult a.size p) (U128.ofU64 100))
-          (notionalResult a.size p) = U128.ofU64 100),
+      (p ts ma now : UInt64),
     LiqExec (liquidateInit s a present p ts ma now)
       (liquidateModel s a present p ts ma now)
   deposit_exec : ∀ (s : MarketState) (a : AccountState) (present : Bool) (amount : UInt64),
@@ -217,7 +198,15 @@ structure MarketModuleRefines where
         ∃ m, exec depositProgram 80 (depositInit s a present amount) = .ok m ∧
           m.pc = 60 ∧ m.stack = [] ∧ m.mkt = s' ∧ m.acct = a' ∧ m.acctPresent = true
     | .error e => exec depositProgram 80 (depositInit s a present amount) = .err e
-  withdraw_tramos : List Lean.Name
+  withdraw_exec : ∀ (s : MarketState) (a : AccountState) (present : Bool)
+      (p ts ma now amount : UInt64),
+    match withdrawModel s a present p ts ma now amount with
+    | .ok (s', a') =>
+        ∃ m, exec withdrawProgram 200 (withdrawInit s a present p ts ma now amount) = .ok m ∧
+          m.pc = 171 ∧ m.stack = [.coin amount] ∧ m.mkt = s' ∧ m.acct = a' ∧
+          m.acctPresent = true
+    | .error e =>
+        exec withdrawProgram 200 (withdrawInit s a present p ts ma now amount) = .err e
   add_liquidity_exec : ∀ (s : MarketState) (amount : UInt64),
     match addLiquidityModel s amount with
     | .ok (s', sh) =>
@@ -255,20 +244,20 @@ structure MarketModuleRefines where
           m.pc = 43 ∧ m.stack = [] ∧ m.feed = f
     | .error e => exec newFeedProgram 50 (newFeedInit price ma now) = .err e
 
-/-- The six proved `withdraw` tramos (no single `withdraw_exec` exists). -/
+/-- The six proved `withdraw` tramo theorem names (provenance; the end-to-end theorem is `withdraw_exec`). -/
 def withdraw_tramo_theorems : List Lean.Name :=
   [``withdrawGuard_exec, ``withdrawGate_exec, ``withdrawLedger_exec,
    ``withdrawAbort6_exec, ``withdrawKept_exec, ``withdrawPay_exec]
 
 /-- Witness bundling every existing end-to-end entry theorem for `perps::market`. -/
-def market_module_refines : MarketModuleRefines where
+theorem market_module_refines : MarketModuleRefines where
   new_market_exec := new_market_exec
   open_exec := open_exec
   close_exec := close_exec
   settleClose_exec := settleClose_exec
   liquidate_exec := liquidate_exec
   deposit_exec := deposit_exec
-  withdraw_tramos := withdraw_tramo_theorems
+  withdraw_exec := withdraw_exec
   add_liquidity_exec := add_liquidity_exec
   remove_liquidity_exec := remove_liquidity_exec
   poke_exec := poke_exec

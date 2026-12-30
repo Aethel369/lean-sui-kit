@@ -19,7 +19,7 @@ Aggregates the module-level composition artifacts:
 * `Spec.PerpsDecode`: decoder from the compiled `market.mv` bytecode to
   `Spec.Ins`, with `checkMarketPrograms` comparing the real module bodies with
   the `Spec` literals (39 full bodies, including `withdraw` in full against the
-  172-instruction `withdrawProgram` of `Spec.MarketModule`).
+  172-instruction `withdrawProgram` of `Spec.Perps`).
 * `Spec.MarketRuntime`: runtime coverage connecting every local call arm to
   `Spec.CallFrames`, every Sui framework arm to `Spec.Framework`, and every
   instruction occurring in the market programs to those sets.

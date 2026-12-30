@@ -1761,15 +1761,25 @@ def closeInit (s : MarketState) (a : AccountState) (p ts ma now : UInt64) : M :=
   { pc := 0, locals := [.marketRef, .feedRef, .clockRef, .ctxRef, .uninit], stack := [], obj := [],
     feed := [p, ts, ma], now := now, mkt := s, acct := a }
 
+/-- The pure semantics of `close`: `price_checked` (abort 3 on a zero price, abort 2 on a stale feed), then
+`accrue` (`accrueModel s p now`, with its errors), then `settle_close` (`settleCloseModel s' a p`, with its errors). -/
+def closeModel (s : MarketState) (a : AccountState) (p ts ma now : UInt64) :
+    Except Err (MarketState × UInt64) :=
+  if decide (p = 0) then .error (.moveAbort 3)
+  else if decide (ts ≤ now ∧ now - ts ≤ ma) then
+    match accrueModel s p now with
+    | .error e => .error e
+    | .ok s' => settleCloseModel s' a p
+  else .error (.moveAbort 2)
+
 set_option linter.unusedSimpArgs false in
 set_option maxRecDepth 4000 in
-/-- `close`: with a fresh feed and `accrueModel s p now = .ok s'`, the 17 instructions end at `pc = 16` (the `Ret`)
-with the callee's `Coin<SUI>` on the stack, the market in the post-`settle_close` state `mkt'`, the caller's
-`Account` zeroed (`settleCloseAcct`) and the exact `payout` of `settleCloseModel s' a p` (or the same abort). -/
-theorem close_exec (s s' : MarketState) (a : AccountState) (p ts ma now : UInt64)
-    (hp : p ≠ 0) (hts : ts ≤ now) (hage : now - ts ≤ ma)
-    (hacc : accrueModel s p now = .ok s') :
-    match settleCloseModel s' a p with
+/-- `close`: the 17 instructions end at `pc = 16` (the `Ret`) with the callee's `Coin<SUI>` on the stack, the
+market in the post-`settle_close` state `mkt'`, the caller's `Account` zeroed (`settleCloseAcct`) and the exact
+`payout` of `closeModel s a p ts ma now` (or the same abort). No freshness/accrue hypotheses: `closeModel`
+mirrors `price_checked`'s aborts 3/2, `accrueModel`'s errors and `settleCloseModel`'s errors. -/
+theorem close_exec (s : MarketState) (a : AccountState) (p ts ma now : UInt64) :
+    match closeModel s a p ts ma now with
     | .ok (mkt', pay) =>
         match exec closeProgram 30 (closeInit s a p ts ma now) with
         | .ok m => m.pc = 16 ∧ m.stack = [.coin pay] ∧ m.mkt = mkt' ∧
@@ -1778,22 +1788,62 @@ theorem close_exec (s s' : MarketState) (a : AccountState) (p ts ma now : UInt64
             m.locals[3]? = some .uninit ∧ m.locals[4]? = some .uninit
         | .err _ => False
     | .error e => exec closeProgram 30 (closeInit s a p ts ma now) = .err e := by
-  have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr (fun h0 => hp h0)
-  have hfr : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true ⟨hts, hage⟩
-  cases hm : settleCloseModel s' a p with
-  | ok pr =>
-    rcases pr with ⟨mkt', pay⟩
+  unfold closeModel
+  by_cases hp : p = 0
+  · have hpT : decide (p = 0) = true := decide_eq_true hp
+    simp only [hpT, ite_true, decide_true, eq_self_iff_true, ite_false, Bool.false_eq_true]
     simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
       List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
-      hpF, hfr, hacc, hm, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
-      Bool.false_eq_true, Bool.not_true, Bool.not_false, settleCloseAcct]
-    simp (config := { maxSteps := 4000000 })
-  | error e =>
-    simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
-      List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
-      List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
-      hpF, hfr, hacc, hm, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
-      Bool.false_eq_true, Bool.not_true, Bool.not_false]
+      List.getD_cons_zero, List.getD_cons_succ, hpT, decide_true, decide_false, eq_self_iff_true,
+      ite_true, ite_false, Bool.false_eq_true, Bool.not_true, Bool.not_false, Nat.reduceAdd]
+  · have hpF : decide (p = 0) = false := decide_eq_false_iff_not.mpr hp
+    by_cases hfr : ts ≤ now ∧ now - ts ≤ ma
+    · have hfrT : decide (ts ≤ now ∧ now - ts ≤ ma) = true := decide_eq_true hfr
+      simp only [hpF, hfrT, ite_false, ite_true, Bool.false_eq_true]
+      cases hacc : accrueModel s p now with
+      | error e =>
+        simp only [hacc]
+        simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
+          List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+          List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
+          hpF, hfrT, hacc, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
+          Bool.false_eq_true, Bool.not_true, Bool.not_false]
+      | ok s' =>
+        simp only [hacc]
+        cases hm : settleCloseModel s' a p with
+        | ok pr =>
+          rcases pr with ⟨mkt', pay⟩
+          simp only [hm]
+          simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
+            List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+            List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
+            hpF, hfrT, hacc, hm, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
+            Bool.false_eq_true, Bool.not_true, Bool.not_false, settleCloseAcct]
+          simp (config := { maxSteps := 4000000 })
+        | error e =>
+          simp only [hm]
+          simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
+            List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+            List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
+            hpF, hfrT, hacc, hm, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
+            Bool.false_eq_true, Bool.not_true, Bool.not_false]
+    · have hfrF : decide (ts ≤ now ∧ now - ts ≤ ma) = false := decide_eq_false_iff_not.mpr hfr
+      simp only [hpF, hfrF, ite_false, Bool.false_eq_true]
+      simp (config := { maxSteps := 6000000 }) only [exec, closeProgram, closeInit, step, MarketState.read,
+        List.getElem?_cons_zero, List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ,
+        List.getD_cons_zero, List.getD_cons_succ, List.singleton_append, Nat.reduceAdd,
+        hpF, hfrF, decide_true, decide_false, eq_self_iff_true, ite_true, ite_false,
+        Bool.false_eq_true, Bool.not_true, Bool.not_false]
+
+/-- Full `withdraw` literal (172 instructions), reconstructed from the six proved tramo literals.
+The tramo files use `.ret` padding outside the tramo range; this drops the padding and keeps the
+actual instructions at indices 0–171. -/
+def withdrawProgram : List Ins :=
+  withdrawGuardProgram.take 15 ++
+  (withdrawGateProgram.drop 15).take 25 ++
+  (withdrawLedgerProgram.drop 40).take 58 ++
+  (withdrawAbort6Program.drop 98).take 6 ++
+  (withdrawKeptProgram.drop 104).take 31 ++
+  withdrawPayProgram.drop 135
 
 end Spec

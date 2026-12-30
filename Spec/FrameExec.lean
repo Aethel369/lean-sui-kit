@@ -1177,14 +1177,7 @@ theorem open_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
 
 /-- End-to-end: every `liquidate` model result is realized by the frame machine. -/
 theorem liquidate_frame_exec (s : MarketState) (a : AccountState) (present : Bool)
-    (p ts ma now : UInt64)
-    (hmulMMR : ∀ s1, accrueModel s p now = .ok s1 →
-      notionalResult a.size p = 0 ∨
-        U128.div (U128.mul (notionalResult a.size p) (U128.ofU64 s1.mmrBps))
-          (notionalResult a.size p) = U128.ofU64 s1.mmrBps)
-    (hmul100 : notionalResult a.size p = 0 ∨
-      U128.div (U128.mul (notionalResult a.size p) (U128.ofU64 100))
-        (notionalResult a.size p) = U128.ofU64 100) :
+    (p ts ma now : UInt64) :
     match liquidateModel s a present p ts ma now with
     | .ok (mkt', a', pay) =>
         ∃ m', frameExec (frameInit liquidateProgram 290
@@ -1196,14 +1189,14 @@ theorem liquidate_frame_exec (s : MarketState) (a : AccountState) (present : Boo
   cases hm : liquidateModel s a present p ts ma now with
   | ok triple =>
     rcases triple with ⟨mkt', a', pay⟩
-    have h := liquidate_exec s a present p ts ma now hmulMMR hmul100
+    have h := liquidate_exec s a present p ts ma now
     rw [hm] at h
     simp only [LiqExec] at h
     rcases h with ⟨m', hexec, hpc, hst, hmkt, hacct⟩
     exact ⟨m', frameExec_of_exec_ok liquidateProgram _ 290 m' hexec,
       hpc, hst, hmkt, hacct⟩
   | error e =>
-    have h := liquidate_exec s a present p ts ma now hmulMMR hmul100
+    have h := liquidate_exec s a present p ts ma now
     rw [hm] at h
     simp only [LiqExec] at h
     exact frameExec_of_exec_err liquidateProgram _ 290 e h

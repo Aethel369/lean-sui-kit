@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.47.0
+
+* Closed the remaining conditional entry theorems and consolidated the module bundle:
+  * `Spec/Liquidate.lean`: `liqMulSafe`/`liqMmrSafe`/`liqMul100Safe`, overflow-aware `liqAfterCalc`
+    in bytecode order (checked `notional*mmrBps` → abort 10 → checked `notional*100`), new
+    `liq_mmr_overflow` (pc 86, 9 steps) and `liq_mul100_overflow` (pc 105, 3 steps);
+    `liquidate_exec` now has **no** `hmulMMR`/`hmul100` hypotheses.
+  * `Spec/Perps.lean`: honest `closeModel` mirroring `callPriceChecked` (abort 3/2) → `accrueModel`
+    → `settleCloseModel`; `close_exec` is now unconditional (no `hp`/`hts`/`hage`/`hacc`/`s'`).
+  * `Spec/Withdraw.lean`: `withdrawProgram` moved to `Spec/Perps.lean` (breaks the import cycle);
+    `Spec/MarketModule.lean` now imports `Spec.Withdraw`, carries the `withdraw_exec` field directly
+    (replacing `withdraw_tramos`), and `MarketModuleRefines` has no conditional entry fields.
+  * `Spec/MarketWithdraw.lean`: `MarketModuleRefinesFull` is a compatibility abbreviation of the full
+    `MarketModuleRefines`; witness/membership theorems preserved.
+  * `Spec/FrameExec.lean`: `liquidate_frame_exec` uses the unconditional `liquidate_exec`.
+* `lake build` = 88 jobs, 0 errors, 0 warnings; `lskTool test` 20/20 + market.mv PASS (39 bodies,
+  withdraw 172/172). Axioms of `close_exec`, `liquidate_exec`, `market_module_refines`,
+  `market_module_refines_full`, `market_module_withdraw_included` → `[propext, Classical.choice, Quot.sound]`.
+
 ## 0.46.0
 
 * Closed the FrameSide/CallSide gap completely (overflow-aware summary arms):

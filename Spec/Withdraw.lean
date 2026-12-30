@@ -1,4 +1,5 @@
-import Spec.MarketModule
+import Spec.Perps
+import Spec.SettleClose
 
 /-!
 # `perps::market::withdraw` end-to-end
@@ -6,7 +7,7 @@ import Spec.MarketModule
 `Spec/Perps.lean` refines `withdraw` as six padded tramos (`withdrawGuard_exec`,
 `withdrawGate_exec`, `withdrawLedger_exec`, `withdrawAbort6_exec`, `withdrawKept_exec`,
 `withdrawPay_exec`).  This file composes those slices on the single 172-instruction
-`withdrawProgram` literal reconstructed in `Spec/MarketModule.lean`, and proves one
+`withdrawProgram` literal reconstructed in `Spec/Perps.lean`, and proves one
 end-to-end theorem `withdraw_exec` with the model `withdrawModel`.
 
 The model follows the bytecode in order: positive amount (`Abort 1`), price check
