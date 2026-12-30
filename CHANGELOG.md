@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.48.0
+
+* **Verified Lean→Move-bytecode compiler pilot**:
+  * `Spec/Compiler.lean`: source `Expr := const | add | sub | mul`; `compile : Expr → List Ins` emits
+    MoveVM `ldU64`/`add`/`sub`/`mul`; `eval : Expr → Option UInt64` matches Move checked arithmetic
+    (overflow → `none`). General machine-checked soundness against `Spec.exec`:
+    `compile_sound_ok`, `compile_sound_overflow`, `compile_sound`,
+    `compile_sound_exec_ok`, `compile_sound_exec_overflow` (axioms `[propext, Classical.choice, Quot.sound]`),
+    plus concrete `2+3=5` and overflow checks.
+  * `Spec/MoveEmit.lean`: real Sui Move v7 `.mv` serializer for `List Spec.Ins` bodies via
+    `Move.Format.serialize`/`deserialize`: `emitModuleNamed`, `emitBytesNamed`, `moveEmitResolveProgram`,
+    `moveEmitRoundtrip`, `moveEmitSpecRoundtrip`, `moveEmitSelfTest`. Supports arithmetic, locals, refs,
+    constants, branches, aborts (v7 `LdU64 c; Abort`) and remaps branch targets; framework/pack arms error.
+    `moveEmitSelfTest` = 12 roundtrip checks; `sui move disassemble` accepts emitted `.mv` modules.
+  * `Spec/CompilerEmit.lean`: end-to-end Lean expression → `compile` → `emitBytes` → `decodeBytes` →
+    `resolveProgram` check (`CompilerEmit self-test: OK (6 checks)`), including a nested expression and
+    overflowing `u64::MAX` multiplication.
+* `lake build` = 94 jobs, 0 errors, 0 warnings; `lskTool test` 20/20 + market.mv PASS.
+  TCB boundary: compiler soundness is formal against `Spec.exec`; `.mv` serialization relies on the
+  trusted leansui codec and is validated by executable roundtrip checks plus Sui disassembler acceptance
+  (not yet a serialized-byte theorem or full Move type-verifier proof).
+
 ## 0.47.0
 
 * Closed the remaining conditional entry theorems and consolidated the module bundle:
